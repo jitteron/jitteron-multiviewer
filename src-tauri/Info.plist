@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- macOS asks before an app talks to the local network (a grid on your LAN, OpenSimulator at home) -->
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Jitteron Multiviewer connects to Second Life and OpenSimulator grids, including grids on your local network.</string>
+  <!-- the viewer's own HTTP traffic goes through native HTTP; this lets the WebView load http:// media too -->
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsArbitraryLoads</key>
+    <true/>
+  </dict>
+</dict>
+</plist>

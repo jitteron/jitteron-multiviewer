@@ -1,0 +1,41 @@
+{
+  "name": "jitteron-multiviewer",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Jitteron Multiviewer: run several Second Life accounts at once, with 3D graphics for one of them when you need it. Browser (with a small Node relay) or Tauri 2 desktop app.",
+  "type": "module",
+  "scripts": {
+    "fetch-template": "node server/fetch-template.js",
+    "dev": "concurrently -n server,client \"node --watch server/index.js\" \"vite\"",
+    "dev:client": "vite",
+    "build": "vite build",
+    "build:app": "node server/fetch-template.js && vite build --mode tauri",
+    "start": "node server/index.js",
+    "test": "node --test test/*.test.js",
+    "tauri": "tauri",
+    "app:dev": "tauri dev",
+    "app:build": "tauri build",
+    "app:build:windows": "docker build -f docker/app.Dockerfile --target windows --output type=local,dest=release/windows .",
+    "app:build:mac": "tauri build --target aarch64-apple-darwin",
+    "app:build:mac:universal": "tauri build --target universal-apple-darwin",
+    "app:build:linux": "docker build -f docker/app.Dockerfile --target linux --output type=local,dest=release/linux ."
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  },
+  "devDependencies": {
+    "@abasb75/jpeg2000-decoder": "^2.5.4-f",
+    "@cornerstonejs/codec-openjpeg": "^1.3.6",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/cli": "^2.12.6",
+    "@tauri-apps/plugin-http": "^2.10.0",
+    "concurrently": "^9.2.0",
+    "fflate": "^0.8.2",
+    "jpeg2000": "^1.1.1",
+    "three": "0.187.0",
+    "vite": "^7.1.0"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

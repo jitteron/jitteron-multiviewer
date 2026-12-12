@@ -1,0 +1,24 @@
+services:
+  multiviewer:
+    build: .
+    image: jitteron-multiviewer
+    ports:
+      - "${MULTIVIEWER_PORT:-8081}:8080"
+    environment:
+      # Set to true only to reach a grid on a private network (e.g. local OpenSimulator)
+      ALLOW_PRIVATE_NETWORKS: ${ALLOW_PRIVATE_NETWORKS:-false}
+      # For a grid on this machine that hands out 127.0.0.1: set to host.docker.internal
+      LOOPBACK_ALIAS: ${LOOPBACK_ALIAS:-}
+      ASSET_CACHE_MAX_MB: ${ASSET_CACHE_MAX_MB:-2048}
+      # The MCP endpoint for AI agents at <relay>/mcp (docs/mcp.md)
+      MCP_ENABLED: ${MCP_ENABLED:-true}
+      # Hosts the AI chat's Grok calls may go to through the relay (docs/ai-chat.md)
+      AI_PROXY_HOSTS: ${AI_PROXY_HOSTS:-api.x.ai}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - jitteron-multiviewer-cache:/data
+    restart: unless-stopped
+
+volumes:
+  jitteron-multiviewer-cache:

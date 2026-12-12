@@ -1,0 +1,9 @@
+# Build context for docker/app.Dockerfile (the app needs src-tauri, unlike the server image)
+node_modules
+dist
+release
+src-tauri/target
+src-tauri/gen/schemas
+*.log
+.env
+.railway

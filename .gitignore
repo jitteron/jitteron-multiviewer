@@ -1,0 +1,9 @@
+# downloaded protocol template and asset cache
+server/data/
+
+# app installers from npm run app:build:windows / app:build:linux
+release/
+
+# Railway config as code for this project (the repo root ignores .railway/)
+!/.railway/
+/.railway/apply-log*.json

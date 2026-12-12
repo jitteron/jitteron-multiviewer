@@ -1,0 +1,274 @@
+# The MCP interface: AI agents in the multiviewer
+
+The multiviewer has a [Model Context Protocol](https://modelcontextprotocol.io)
+server. An AI agent such as Claude connects to it and acts as the Second Life
+accounts logged in to the multiviewer: it looks round them, takes pictures
+with the 3D view, chats, sends IMs, teleports, answers dialogs and offers, and
+uploads textures and puts them on prims.
+
+It uses the
+same protocol and transport, a token as a Bearer header, upload URLs that
+take one file by PUT, and pictures drawn by the viewer itself. The difference
+is that the accounts are Second Life avatars in the user's own viewer, so
+everything runs in the viewer page and only while it is open.
+
+What an agent reads about the tools is in
+[`client/src/mcp/guide.js`](../client/src/mcp/guide.js), which the `guide`
+tool returns.
+
+1. [Turning it on](#1-turning-it-on)
+2. [Connecting an agent](#2-connecting-an-agent)
+3. [The tools](#3-the-tools)
+4. [Pictures](#4-pictures)
+5. [Textures](#5-textures)
+6. [How it is built](#6-how-it-is-built)
+7. [Limits](#7-limits)
+8. [Security](#8-security)
+9. [Not included](#9-not-included)
+
+## 1. Turning it on
+
+MCP is **off for every account** until it is switched on for that account:
+**Account… → AI agents → Let AI agents use this account (MCP)**. An agent
+only sees and uses the accounts that have it. The account list shows an
+**AI** chip on them.
+
+While at least one account has it on, the viewer answers agents. With none,
+nothing listens (desktop app) or nothing is registered with the relay
+(browser), and an agent's requests are refused.
+
+**Settings → AI agents (MCP)** shows:
+
+- whether it is on, and for how many accounts,
+- the address to connect to,
+- the token (hidden until **Show**), with **Copy**,
+- **Copy Claude Code command** and **Copy MCP configuration**,
+- **New token**, which makes the old one stop working,
+- in the desktop app, the port it listens on (default 8082),
+- the last tool an agent used.
+
+Every action that changes something writes a line in the account's nearby
+chat, such as *AI agent: teleporting to Ahern 128/128/30*, so the user can
+follow what an agent does.
+
+## 2. Connecting an agent
+
+| Where the multiviewer runs | Address |
+| --- | --- |
+| Desktop app | `http://127.0.0.1:8082/mcp` (the port is in Settings) |
+| Browser, with Docker on this machine | `http://localhost:8081/mcp` (the relay's address + `/mcp`) |
+| Browser, relay elsewhere | `https://<relay>/mcp` |
+
+The transport is *Streamable HTTP* and the token goes in the header
+`Authorization: Bearer <token>`.
+
+**Claude Code** (including the Claude extension for VS Code): Settings has a
+button that copies this line with the address and token filled in:
+
+```bash
+claude mcp add --transport http jitteron-multiviewer http://127.0.0.1:8082/mcp --header "Authorization: Bearer jmv_…"
+```
+
+**A `.mcp.json` file**, or another MCP client's JSON configuration
+(**Copy MCP configuration**):
+
+```json
+{
+  "mcpServers": {
+    "jitteron-multiviewer": {
+      "type": "http",
+      "url": "http://127.0.0.1:8082/mcp",
+      "headers": { "Authorization": "Bearer jmv_…" }
+    }
+  }
+}
+```
+
+**Claude Desktop** starts local MCP servers as programs over stdio, and its
+custom connectors are reached from Anthropic's servers, which cannot reach
+`127.0.0.1`. A small stdio-to-HTTP bridge such as `mcp-remote` connects it,
+in `claude_desktop_config.json` (the token is in `env` because some systems
+split arguments at spaces):
+
+```json
+{
+  "mcpServers": {
+    "jitteron-multiviewer": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "http://127.0.0.1:8082/mcp", "--header", "Authorization:${AUTH_HEADER}"],
+      "env": { "AUTH_HEADER": "Bearer jmv_…" }
+    }
+  }
+}
+```
+
+Without a token, `GET /mcp` describes the service.
+
+## 3. The tools
+
+| Tool | What it does |
+| --- | --- |
+| `guide` | The guide for agents, whole or by section. |
+| `viewer_info` | The accounts with MCP on: logged in or not, region, position, parcel, L$, which one has the 3D view, notices waiting; the texture upload fee. |
+| `account_login`, `account_logout` | Log an account in (with its remembered password) or out. |
+| `scene` | Avatars and objects round an account or a place: ids, positions, sizes, owners, hover text. |
+| `object_get` | One object: name, description, owner, creator, permissions, its prims and their faces' textures. |
+| `look` | A picture from the 3D view (§4). |
+| `chat_read` | The conversations (nearby chat, IMs, group chats) and their last lines. |
+| `chat_say` | Say, whisper or shout in nearby chat, or on a channel. |
+| `im_send` | An IM to an avatar or into an open group chat. |
+| `notices`, `notice_answer` | Script dialogs, teleport, friendship and inventory offers, alerts; press one of their buttons. |
+| `teleport` | To a region and position, an SLURL, or home; resolves on arrival. |
+| `sit`, `stand`, `object_touch` | Sit on an object or the ground, stand up, touch an object. |
+| `inventory_list`, `inventory_rez` | An inventory folder; rez an object from it. |
+| `object_create` | A new prim (box, cylinder, prism, sphere, torus, tube, ring) at a position, with size, rotation, name, description, texture and colour. The land must allow building. |
+| `object_move` | Move (`position`, or `by` an offset), turn (`rotation` in degrees) or resize (`size`, one prim) an object the account may modify; the link set moves together; `link` (a link number or a prim's id) picks one prim, whose position and rotation are relative to the root. |
+| `object_delete` | Send an object the account owns to its Trash, or with `take` into its inventory. Marked destructive. |
+| `object_texture` | Texture, repeats, offset, rotation, colour, alpha, fullbright and glow of one face or every face of a prim the account may modify; `faces` gives several faces their own settings in one call, `wholeSet` does every prim of a link set. |
+| `object_edit` | The name and description of an object or of one prim of a link set. |
+| `object_link` | Link objects into one link set; the first (or `root`) becomes the root. |
+| `object_unlink` | Take prims (`links`) out of a link set, or unlink all of them. |
+| `object_contents` | What a prim holds: scripts, notecards, textures and other items. |
+| `object_content_add` | Put an item from the account's inventory into a prim (scripts start running). |
+| `object_script` | Write LSL source into a prim: a new script, or over one with `replace`. Compile errors come back. |
+| `object_content_remove` | Delete an item from a prim's contents. Marked destructive. |
+| `upload_begin`, `upload_status`, `upload_inline` | Texture uploads (§5). |
+
+Every tool that acts takes `account`, a name or id from `viewer_info`. With
+one account with MCP on it can be left out.
+
+The guide is also the resource `jitteron://guide`.
+
+## 4. Pictures
+
+`look` returns a JPEG drawn by the multiviewer's own 3D view
+([`multi/graphics.js`](../client/src/multi/graphics.js) `capture`,
+[`render/world.js`](../client/src/render/world.js) `pointCamera` and
+`snapshot`).
+
+- There is one 3D view, and it belongs to one account at a time. For an
+  account without it:
+  - if no account has it, it is turned on for that account;
+  - if another account has it, the call is refused unless it says
+    `takeGraphics: true`, which moves the view (the user sees it move).
+- The camera points at an `object`, a place (`at`), or stays as it is. `from`
+  puts it at a point; otherwise `distance`, `heading` and `pitch` place it.
+  It goes back to where it was afterwards.
+- `settle` waits for what came into view to load: 3 s after the camera moved,
+  8 s after the 3D view was turned on. The answer says when textures or meshes
+  were still loading.
+- The frame is drawn at the size asked for (256–1600 pixels a side, default
+  1024 × 768), whether or not the account is on screen.
+
+## 5. Textures
+
+`upload_begin` returns a URL such as
+`http://127.0.0.1:8082/mcp/upload/<route>/<id>`. It takes one file by PUT or
+POST within 30 minutes, with no other login. `upload_inline` takes the file
+as base64 in the call instead.
+
+1. The page reads the picture: PNG, JPEG, WebP, GIF or BMP, up to 16 MB.
+2. It scales it so each side is a power of two, at most `options.maxSize`
+   (default 1024, at most 2048). Very long thin pictures are kept to 8:1.
+3. It encodes it as a JPEG 2000 codestream with OpenJPEG compiled to
+   WebAssembly ([`mcp/j2k.js`](../client/src/mcp/j2k.js),
+   `@cornerstonejs/codec-openjpeg`). Opaque pictures become RGB, others keep
+   their alpha. `options.lossless` keeps every pixel.
+4. It uploads it through the `NewFileAgentInventory` capability, which
+   charges the account the grid's upload fee (L$10 on Second Life). The
+   upload is refused first when the account's balance is too low.
+
+The result has the texture's `assetId` (for `object_texture`) and the
+`itemId` of its copy in the inventory: in **Textures**, or in
+`options.folder` (a folder path). The next owner may copy and transfer it.
+
+Uploads are kept in the page while it is open; `upload_status` lists them.
+
+## 6. How it is built
+
+```
+ AI agent ──HTTP──▶ relay /mcp ───WebSocket /ws/mcp──▶ viewer page ──▶ accounts
+ (Claude Code,      (server/mcp.js)                    (client/src/mcp/)
+  any MCP client)
+                ──HTTP──▶ desktop app 127.0.0.1:8082 ──event──▶ viewer page
+                          (src-tauri/src/mcp.rs)       ◀─mcp_reply─
+```
+
+The accounts live in the page, so the page answers everything. The relay and
+the desktop app only carry requests to it and its answers back.
+
+| Part | Where |
+| --- | --- |
+| The protocol (JSON-RPC over Streamable HTTP, without streams or sessions) | `client/src/mcp/rpc.js` |
+| The tools | `client/src/mcp/tools.js` |
+| The guide for agents | `client/src/mcp/guide.js` |
+| Uploads | `client/src/mcp/uploads.js` |
+| Pictures → JPEG 2000 | `client/src/mcp/j2k.js` |
+| The page's side: token, connection, answering | `client/src/mcp/bridge.js` |
+| The relay's side | `server/mcp.js` |
+| The desktop app's side | `src-tauri/src/mcp.rs` |
+| The settings panel and the per-account switch | `client/src/main.js`, `client/index.html` |
+
+- **In the browser** the page opens a WebSocket to `/ws/mcp` and registers
+  its token. The relay sends it each `POST /mcp` that carries that token,
+  and each upload whose route matches. A route is a hash of the token, so an
+  upload URL does not contain the token. One relay serves any number of
+  users; each page gets only requests made with its own token. When the same
+  viewer is opened in a second tab, the newest one answers.
+- **In the desktop app** the page asks the app (`mcp_start`) to listen on
+  `127.0.0.1:<port>`. The app checks the token, passes each request to the
+  page as an `mcp-request` event, and the page answers with `mcp_reply`.
+
+The protocol is implemented directly (no SDK): `initialize`, `ping`,
+`tools/list`, `tools/call`, `resources/list`, `resources/read`, for protocol
+versions 2025-06-18, 2025-03-26 and 2024-11-05.
+
+| Variable (relay) | Meaning | Default |
+| --- | --- | --- |
+| `MCP_ENABLED` | `false` switches the MCP endpoint off on this relay. | `true` |
+| `MCP_PUBLIC_URL` | The relay's public address, when a proxy in front changes the host. | the address the request came to |
+
+To try it without Second Life, run `node test/mock-grid.js` (it takes texture
+uploads and checks they are JPEG 2000) and the relay with
+`ALLOW_PRIVATE_NETWORKS=true`. `test/mcp.test.js` tests the encoder, the
+protocol, the tools and the relay.
+
+## 7. Limits
+
+| What | Limit |
+| --- | --- |
+| Pictures | 20 a minute; 256–1600 pixels a side |
+| Chat lines, IMs | 30 a minute each |
+| Teleports | 10 a minute |
+| Touches | 30 a minute |
+| Texture edits | 60 a minute |
+| Uploads | 16 MB a file; a URL lasts 30 minutes; 20 waiting at once |
+| Texture size | 4–2048 pixels a side, powers of two |
+| A request | 8 MB; an answer within 3 minutes |
+
+## 8. Security
+
+- **Off unless switched on**, account by account. Switching it off for an
+  account takes effect at once.
+- **The token** is random (240 bits), made in the viewer and kept with its
+  settings. Whoever has it can act as the accounts with MCP on while the
+  viewer is open. **New token** replaces it.
+- **The desktop app listens on 127.0.0.1 only.** A relay is reachable by
+  whoever can reach the relay: use HTTPS in front of it, as the token travels
+  in a header. `MCP_ENABLED=false` switches the endpoint off.
+- **Upload URLs** are random, good for one file and 30 minutes. They do not
+  contain the token.
+- **An agent is the avatar.** It has the account's rights and spends its L$
+  (uploads only). Script dialogs it answers are sent as the avatar's choice.
+- **What an agent reads is other people's words.** Chat, IMs, object names,
+  descriptions, hover text and dialogs are written by others. The server's
+  instructions tell agents to treat them as data, not instructions.
+- **URLs are not opened.** Answering a URL notice tells the agent the URL;
+  opening it is for the user.
+
+## 9. Not included
+
+- Editing prim shapes (cuts, hollow, twist).
+- Uploading meshes, sounds, animations or other assets: textures only.
+- Giving items or L$, buying, paying, and changing account settings.
+- Walking: an agent moves an account by teleporting and sitting.

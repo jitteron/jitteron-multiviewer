@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Jitteron Multiviewer</title>
+    <meta name="description" content="Run several Second Life accounts at once, with 3D graphics for one of them when you need it." />
+    <link rel="icon" href="./icons/favicon-32.png" type="image/png" sizes="32x32" />
+    <link rel="icon" href="./icons/favicon-64.png" type="image/png" sizes="64x64" />
+    <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+    <meta name="theme-color" content="#0f172a" />
+  </head>
+  <body>
+    <div id="app">
+      <!-- Accounts -->
+      <aside id="sidebar">
+        <header class="brand">
+          <button id="brand-home" class="brand-home" title="Blank page (click again or pick an account to go back)" aria-label="Blank page"><img class="brand-logo" src="./icons/logo.png" alt="" width="28" height="28" /></button>
+          <div>
+            <h1>Jitteron Multiviewer</h1>
+            <p class="muted small" id="online-count">No accounts online</p>
+          </div>
+          <button id="sidebar-toggle" class="sidebar-toggle" title="Collapse the account list" aria-label="Collapse the account list" aria-expanded="true">«</button>
+        </header>
+        <div class="bulk">
+          <button id="login-all" title="Log in every saved account (a few seconds apart)">Log in all</button>
+          <button id="logout-all" title="Log out every account">Log out all</button>
+        </div>
+        <ul id="accounts" class="accounts"></ul>
+        <button id="add-account" class="add-account">+ Add account</button>
+        <footer>
+          <button id="settings-btn" title="Graphics and bandwidth settings">Settings</button>
+          <span class="fineprint">Build <span class="build-id"></span></span>
+        </footer>
+      </aside>
+
+      <main id="main">
+        <!-- No account yet / none selected -->
+        <section id="welcome" class="welcome">
+          <div class="card">
+            <h2>Welcome</h2>
+            <p class="muted">Add your Second Life accounts (bots or alts), log in as many as you like, and turn on 3D graphics for one of them whenever you need to look around. The others run without graphics and use little bandwidth.</p>
+            <button id="welcome-add" class="primary">Add an account</button>
+          </div>
+        </section>
+
+        <!-- The logo: a blank page instead of an account -->
+        <section id="homepage" class="homepage" hidden></section>
+
+        <!-- The selected account -->
+        <section id="session" hidden>
+          <header id="s-top">
+            <div class="who">
+              <span id="s-dot" class="dot"></span>
+              <div>
+                <strong id="s-name">—</strong>
+                <div class="muted small" id="s-place"></div>
+                <button id="s-money" class="money" type="button" hidden></button>
+              </div>
+            </div>
+            <nav id="s-tools" class="tools">
+              <button id="home-btn" title="Home: close the open window and show the 3D view (or the view without graphics)">Home</button>
+              <button id="ai-btn" title="AI chat: let Grok talk in nearby chat as this account">AI chat</button>
+              <button id="search-btn" title="Search (Ctrl+F)">Search</button>
+              <button data-panel="map" title="World map">Map</button>
+              <button data-panel="shape" title="Shape sliders (local preview), system avatar">Shape</button>
+              <button data-panel="media" id="media-btn" title="Sound and parcel media (for the account with 3D graphics)">Media</button>
+              <span class="split-btn" id="tb-music-split">
+                <button id="tb-music" class="sound-btn" title="Parcel music: play / stop (one account streams at a time, 3D or not)" aria-pressed="false" disabled>♫ Music</button>
+                <button id="tb-music-more" class="sound-btn" title="Parcel music: stream URL, start / stop, volume" aria-controls="panel-music" aria-label="Parcel music settings" disabled>▾</button>
+              </span>
+              <button id="tb-mute" class="sound-btn" title="Mute or unmute all sound" aria-pressed="false">🔊</button>
+            </nav>
+          </header>
+
+          <div id="s-body">
+            <div id="center">
+              <div id="view-host"></div>
+              <!-- top right of the view: this account's 3D switch and where it is; the 3D-elsewhere banner under it -->
+              <div id="center-top">
+                <nav id="view-actions">
+                  <button id="gfx-btn" class="gfx" title="3D graphics for this account (only one account at a time)">3D off</button>
+                </nav>
+                <div id="gfx-elsewhere" class="banner" hidden></div>
+              </div>
+
+              <!-- as Firestorm's stand / stop flying bar: shown while sitting or flying -->
+              <div id="stand-stop" hidden>
+                <button id="stand-btn" title="Stand up (Alt+Shift+S)">Stand</button>
+                <button id="stop-fly-btn" title="Stop flying (F or Home)">Stop flying</button>
+              </div>
+
+              <div id="panel-map" class="panel side map-panel" hidden>
+                <h2>World map <span><button id="map-home" title="Back to where you are">Find me</button> <button class="close" data-close="map">×</button></span></h2>
+                <canvas id="worldmap"></canvas>
+                <div id="worldmap-status" class="muted small"></div>
+              </div>
+
+              <div id="panel-shape" class="panel side" hidden>
+                <h2>Shape <button class="close" data-close="shape">×</button></h2>
+                <div class="stack">
+                  <p class="muted small" id="shape-note">Preview only: changes show on your avatar in this viewer. Saving a shape to your inventory isn't supported yet.</p>
+                  <div class="row" id="shape-controls">
+                    <label class="check"><input id="shape-male" type="checkbox" /> Male</label>
+                    <button id="shape-reset" type="button">Reset to my shape</button>
+                  </div>
+                  <label class="check" title="Wears a full-body alpha, so a mesh body isn't covered by the classic avatar. Everyone sees it."><input id="shape-hide-system" type="checkbox" /> Hide system avatar (for mesh bodies)</label>
+                  <div id="shape-groups"></div>
+                </div>
+              </div>
+
+              <div id="panel-media" class="panel side" hidden>
+                <h2>Sound &amp; Media <button class="close" data-close="media">×</button></h2>
+                <div class="stack">
+                  <p class="hint" id="media-owner"></p>
+                  <fieldset>
+                    <legend>Volume</legend>
+                    <div class="fgrid">
+                      <label class="range">Sounds <input id="sound-vol" type="range" min="0" max="100" step="1" /> <span class="val"><output id="sound-vol-val"></output></span></label>
+                      <label class="range">Music <input id="music-vol" type="range" min="0" max="100" step="1" /> <span class="val"><output id="music-vol-val"></output></span></label>
+                      <label class="range">Media <input id="media-vol" type="range" min="0" max="100" step="1" /> <span class="val"><output id="media-vol-val"></output></span></label>
+                    </div>
+                    <label class="check"><input id="audio-mute" type="checkbox" /> Mute all</label>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Parcel music</legend>
+                    <p class="muted small media-url" id="music-url">No music on this parcel</p>
+                    <div class="row actions"><button type="button" id="music-toggle">Play</button></div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>Parcel media</legend>
+                    <p class="muted small media-url" id="media-url">No media on this parcel</p>
+                    <div class="row actions">
+                      <button type="button" id="media-toggle">Play</button>
+                      <button type="button" id="media-open" hidden>Open in browser</button>
+                    </div>
+                    <label class="check"><input id="media-auto" type="checkbox" /> Play parcel media automatically</label>
+                    <p class="hint">Video plays on the faces that show the parcel's media texture. Web pages can't be drawn on objects here; open them in the browser instead.</p>
+                  </fieldset>
+                </div>
+              </div>
+
+              <div id="panel-music" class="panel music-dialog" role="dialog" aria-labelledby="music-title" hidden>
+                <h2><span id="music-title">Parcel music</span> <button class="close" data-close="music" aria-label="Close">×</button></h2>
+                <div class="stack">
+                  <label for="md-url">Stream URL</label>
+                  <div class="row url-row">
+                    <input id="md-url" type="text" readonly spellcheck="false" placeholder="No music on this parcel" />
+                    <button type="button" id="md-copy">Copy</button>
+                  </div>
+                  <p class="status small" id="md-status" role="status"></p>
+                  <div class="row actions">
+                    <button type="button" id="md-play" class="primary">Start</button>
+                    <a id="md-open" class="button" target="_blank" rel="noopener" hidden>Open in new tab</a>
+                  </div>
+                  <div class="fgrid">
+                    <label class="range">Volume <input id="md-vol" type="range" min="0" max="100" step="1" /> <span class="val"><output id="md-vol-val"></output></span></label>
+                  </div>
+                </div>
+              </div>
+              <div id="headless">
+                <div id="minimap-wrap" title="Mini-map: double-click to teleport within the region"></div>
+                <div class="headless-side">
+                  <div id="quick-info" class="kv"></div>
+                  <div class="movepad" aria-label="Move">
+                    <span></span><button data-move="push_forward" title="Walk forward (W / ↑)">▲</button><button data-move="jump" title="Jump / fly up (E / PgUp)">⤒</button>
+                    <button data-move="turn_left" title="Turn left (A / ←)">⟲</button><button data-move="push_backward" title="Walk back (S / ↓)">▼</button><button data-move="turn_right" title="Turn right (D / →)">⟳</button>
+                    <span></span><span></span><button data-move="push_down" title="Crouch / fly down (C / PgDn)">⤓</button>
+                  </div>
+                  <p class="muted small">Movement keys (WASD, arrows, E / C, F to fly) work when no text field has focus.</p>
+                </div>
+              </div>
+              <div id="login-pane" hidden>
+                <form id="session-login-form" class="card">
+                  <h2 id="lp-title">Log in</h2>
+                  <p id="lp-status" class="status" role="status"></p>
+                  <label id="lp-password-row">Password
+                    <input id="lp-password" class="sz-name" type="password" autocomplete="current-password" />
+                  </label>
+                  <label class="check" id="lp-remember-row"><input id="lp-remember" type="checkbox" /> Remember password</label>
+                  <label id="lp-mfa-row" hidden>Authenticator code
+                    <input id="lp-mfa" class="sz-code mono" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" />
+                  </label>
+                  <div id="lp-tos-row" class="notice" hidden>
+                    <p id="lp-tos-text"></p>
+                    <label class="check"><input id="lp-tos" type="checkbox" /> I agree</label>
+                  </div>
+                  <div class="row">
+                    <button id="lp-submit" type="submit" class="primary">Log in</button>
+                    <button id="lp-cancel" type="button" hidden>Stop reconnecting</button>
+                  </div>
+                </form>
+              </div>
+            </div>
+
+            <aside id="side">
+              <!-- the side column: three groups of tabs (Social, Me, World), and the tabs of the group shown -->
+              <nav class="side-cats" id="side-cats" role="tablist">
+                <button type="button" class="side-cat active" data-cat="social" role="tab" title="People nearby, friends, groups and notices">Social <span class="badge" id="notice-badge-cat" hidden></span><span class="badge group" id="groups-badge-cat" hidden></span></button>
+                <button type="button" class="side-cat" data-cat="me" role="tab" title="Your profile, inventory, outfits and animation overrider">Me</button>
+                <button type="button" class="side-cat" data-cat="world" role="tab" title="Build, region info and RLV">World</button>
+              </nav>
+              <div class="tabs" id="side-tabs">
+                <button class="tab active" data-side="people" data-cat="social" title="Avatars nearby (Ctrl+Shift+A)">Nearby</button>
+                <button class="tab" data-side="friends" data-cat="social" title="Friends (Ctrl+Shift+F)">Friends</button>
+                <button class="tab" data-side="groups" data-cat="social" title="Your groups (Ctrl+Shift+G)">Groups <span class="badge" id="groups-badge" hidden></span></button>
+                <button class="tab" data-side="notices" data-cat="social" title="Dialogs, offers and notices waiting for an answer">Notices <span class="badge" id="notice-badge" hidden></span></button>
+                <button class="tab" data-side="profile" data-cat="me" title="Your profile: picture, about, interests, picks, classifieds, display name (Ctrl+Shift+P)">Profile</button>
+                <button class="tab" data-side="inventory" data-cat="me" title="Inventory (Ctrl+I)">Inventory</button>
+                <button class="tab" data-side="outfits" data-cat="me" title="Outfits and what you're wearing">Outfits</button>
+                <button class="tab" data-side="ao" data-cat="me" title="Animation overrider (Firestorm AO sets)">AO</button>
+                <button class="tab" data-side="teleport" data-cat="world" title="Teleport to a region or SLURL, go home, set home">Teleport</button>
+                <button class="tab" data-side="build" data-cat="world" title="Build (Ctrl+B): needs 3D graphics on this account">Build</button>
+                <button class="tab" data-side="info" data-cat="world" title="This account, its region and parcel">Info</button>
+                <button class="tab" data-side="rlv" data-cat="world" title="RestrainedLove restrictions">RLV</button>
+              </div>
+              <div class="side-body">
+                <ul id="people-list" class="list" data-pane="people"></ul>
+                <ul id="friends-list" class="list" data-pane="friends" hidden></ul>
+                <div id="groups-pane" class="pane" data-pane="groups" hidden>
+                  <div class="fgrid">
+                    <label title="The active group's title shows over your head, and new objects are set to it">Active group <select id="active-group"></select></label>
+                  </div>
+                  <ul id="groups-list" class="list"></ul>
+                  <div class="row actions wrap">
+                    <button type="button" id="groups-find">Find groups…</button>
+                    <button type="button" id="groups-create">Create group…</button>
+                  </div>
+                  <p class="hint" id="groups-count"></p>
+                </div>
+                <div id="notices-list" data-pane="notices" hidden></div>
+                <!-- the account's inventory, outfits and build windows sit here while their tab is shown -->
+                <div id="profile-dock" class="dock" data-pane="profile" hidden><p class="hint dock-empty">Log in to edit this account's profile.</p></div>
+                <div id="inventory-dock" class="dock" data-pane="inventory" hidden><p class="hint dock-empty">Log in to see this account's inventory.</p></div>
+                <div id="outfits-dock" class="dock" data-pane="outfits" hidden><p class="hint dock-empty">Log in to see this account's outfits.</p></div>
+                <div id="panel-ao" class="pane" data-pane="ao" hidden>
+                  <div class="stack">
+                    <label class="check"><input id="ao-enabled" type="checkbox" /> Enable AO</label>
+                    <div class="fgrid">
+                      <label>Set <select id="ao-set"></select></label>
+                    </div>
+                    <p class="muted small" id="ao-status">Loading #Firestorm/#AO…</p>
+                    <div class="row">
+                      <button type="button" id="ao-prev" title="Previous animation in this state">◀ Previous</button>
+                      <button type="button" id="ao-next" title="Next animation in this state">Next ▶</button>
+                    </div>
+                    <fieldset>
+                      <legend>Override</legend>
+                      <label class="check"><input id="ao-stands" type="checkbox" /> Stands</label>
+                      <label class="check"><input id="ao-sit" type="checkbox" /> Sits</label>
+                      <label class="check"><input id="ao-smart" type="checkbox" /> Smart sit (let scripted seats animate)</label>
+                      <label class="check"><input id="ao-dm" type="checkbox" /> No stand override in mouselook</label>
+                    </fieldset>
+                    <div class="row actions"><button type="button" id="ao-reload">Reload from inventory</button></div>
+                    <p class="hint">Uses the same inventory folders as the Firestorm AO, so sets made in Firestorm work here and the other way round. Works with or without 3D graphics.</p>
+                  </div>
+                </div>
+                <!-- Teleport: a region and where in it (as a SLURL reads), or a SLURL; home -->
+                <form id="tp-form" class="pane" data-pane="teleport" hidden>
+                  <label>Region <input id="tp-region" spellcheck="false" autocomplete="off" placeholder="Region name" /></label>
+                  <div class="tp-dest">
+                    <label class="tp-coord">X <input id="tp-x" class="sz-coord" type="number" value="128" min="0" max="256" /></label>
+                    <label class="tp-coord">Y <input id="tp-y" class="sz-coord" type="number" value="128" min="0" max="256" /></label>
+                    <label class="tp-coord">Z <input id="tp-z" class="sz-coord" type="number" value="30" min="0" max="4096" /></label>
+                  </div>
+                  <p class="hint">X and Y: 0–256 m east and north in the region. Z: height.</p>
+                  <div class="or-sep">or</div>
+                  <label>SLURL <input id="tp-slurl" class="mono" inputmode="url" spellcheck="false" autocomplete="off" placeholder="http://maps.secondlife.com/secondlife/Region/128/128/30" /></label>
+                  <label class="check"><input id="tp-all" type="checkbox" /> Teleport all online accounts</label>
+                  <div class="row actions"><span class="grow"></span><button id="tp-go" type="submit" class="primary">Teleport</button></div>
+                  <fieldset>
+                    <legend>Home</legend>
+                    <div class="row actions wrap">
+                      <button id="tp-home" type="button" title="Teleport home (Ctrl+Shift+H)">Go home</button>
+                      <button id="sethome-btn" type="button" title="Make where this account stands its home (the land must allow it)">Set home here</button>
+                    </div>
+                  </fieldset>
+                  <fieldset>
+                    <legend>My other accounts</legend>
+                    <div class="row actions wrap">
+                      <button id="bring-btn" type="button" title="Teleport your other online accounts to where this one is">Bring others here</button>
+                    </div>
+                  </fieldset>
+                </form>
+                <div id="build-dock" class="dock" data-pane="build" hidden><p class="hint dock-empty" id="build-off">Building needs 3D graphics: turn 3D on for this account (3D off, top right of the view).</p></div>
+                <div id="info" class="kv" data-pane="info" hidden></div>
+                <div id="rlv-pane" class="pane" data-pane="rlv" hidden>
+                  <p class="muted small" id="rlv-status">RLV is off for this account.</p>
+                  <pre id="rlv-list" class="muted small"></pre>
+                </div>
+              </div>
+            </aside>
+          </div>
+
+          <section id="chat">
+            <div class="chat-tabbar">
+              <button type="button" id="chat-prev" class="tab-nav" title="Previous conversation (Ctrl+Page Up)" aria-label="Previous conversation">◀</button>
+              <div class="tabs" id="chat-tabs"></div>
+              <button type="button" id="chat-next" class="tab-nav" title="Next conversation (Ctrl+Page Down)" aria-label="Next conversation">▶</button>
+              <button type="button" id="chat-list" class="tab-nav" title="All conversations" aria-haspopup="menu">☰ <span id="chat-count"></span></button>
+              <button type="button" id="chat-history-btn" class="tab-nav" title="Chat history: saved chats of every account, with search (Ctrl+Alt+H)" aria-label="Chat history">🕘</button>
+            </div>
+            <div id="im-ai" class="im-ai" hidden role="status"></div>
+            <div id="chat-log" class="log"></div>
+            <form id="chat-form" class="chat-input">
+              <select id="chat-type" title="Chat volume"><option value="1">Say</option><option value="0">Whisper</option><option value="2">Shout</option></select>
+              <input id="chat-text" autocomplete="off" placeholder="Say something (/channel text for channels)" maxlength="1023" />
+              <label class="check small" title="Send this nearby chat from every online account"><input id="chat-all" type="checkbox" /> All accounts</label>
+              <button type="submit" class="primary">Send</button>
+            </form>
+          </section>
+        </section>
+      </main>
+    </div>
+
+    <!-- Account editor: who and where on the left, what the account does by itself on the right -->
+    <dialog id="account-dialog" class="dlg-wide">
+      <form id="account-form" method="dialog" class="stack">
+        <h2 id="account-title">Add account</h2>
+        <div class="dlg-cols">
+          <div class="stack">
+            <fieldset>
+              <legend>Sign in</legend>
+              <div class="fgrid">
+                <label>Username
+                  <input id="acc-username" class="sz-name" autocomplete="off" spellcheck="false" maxlength="63" placeholder="First Last or username" required />
+                </label>
+                <label>Password
+                  <input id="acc-password" class="sz-name" type="password" autocomplete="new-password" placeholder="Leave empty to keep / ask at login" />
+                </label>
+                <label class="check"><input id="acc-remember" type="checkbox" /> Remember password (stored hashed in this browser)</label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Grid and start</legend>
+              <div class="fgrid">
+                <label>Grid
+                  <select id="acc-grid">
+                    <option value="agni">Second Life</option>
+                    <option value="aditi">Second Life Beta (Aditi)</option>
+                    <option value="custom">Other grid (login URI)…</option>
+                  </select>
+                </label>
+                <label id="acc-uri-row" hidden>Login URI
+                  <input id="acc-uri" class="sz-url mono" type="url" spellcheck="false" placeholder="http://grid.example.org:8002/" />
+                </label>
+                <label>Start at
+                  <select id="acc-start">
+                    <option value="last">Last location</option>
+                    <option value="home">Home</option>
+                    <option value="region">A region…</option>
+                  </select>
+                </label>
+                <label id="acc-region-row" hidden>Region
+                  <input id="acc-region" class="sz-region" spellcheck="false" placeholder="Region name/128/128/30" />
+                </label>
+              </div>
+            </fieldset>
+          </div>
+          <div class="stack">
+            <fieldset>
+              <legend>Connection</legend>
+              <label class="check"><input id="acc-autologin" type="checkbox" /> Log in when the viewer starts (needs a remembered password)</label>
+              <label class="check"><input id="acc-reconnect" type="checkbox" /> Reconnect after a dropped connection</label>
+            </fieldset>
+            <fieldset>
+              <legend>Offers</legend>
+              <label class="check"><input id="acc-trust" type="checkbox" /> Accept teleports from my other accounts here</label>
+              <label>Also accept teleports from
+                <input id="acc-accept-tp" spellcheck="false" placeholder="Jane Resident, 0b8c…" />
+              </label>
+              <p class="hint">Names or UUIDs, comma-separated. * accepts anyone.</p>
+              <label class="check"><input id="acc-accept-inv" type="checkbox" /> Accept inventory offers automatically</label>
+            </fieldset>
+            <fieldset>
+              <legend>RLV and AI agents</legend>
+              <label class="check"><input id="acc-rlv" type="checkbox" /> Enable RLV (RestrainedLove API; from the next login)</label>
+              <label class="check"><input id="acc-mcp" type="checkbox" /> Let AI agents use this account (MCP)</label>
+              <p class="hint">An agent such as Claude can then chat, IM, teleport, answer dialogs, take pictures and upload textures (which cost L$) as this account. Settings → AI agents shows how to connect one.</p>
+            </fieldset>
+          </div>
+        </div>
+        <div class="row actions">
+          <span class="grow"></span>
+          <button id="acc-cancel" type="button">Cancel</button>
+          <button id="acc-save" value="save" class="primary">Save</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Settings: one tab per subject -->
+    <dialog id="settings-dialog" class="dlg-wide">
+      <form method="dialog" class="stack">
+        <h2>Settings</h2>
+        <nav class="tabs dlg-tabs" role="tablist">
+          <button type="button" class="tab active" data-tab="graphics" role="tab" aria-selected="true">3D graphics</button>
+          <button type="button" class="tab" data-tab="general" role="tab" aria-selected="false">General</button>
+          <button type="button" class="tab" data-tab="agents" role="tab" aria-selected="false">AI agents</button>
+          <button type="button" class="tab" data-tab="chats" role="tab" aria-selected="false">Chat logs</button>
+          <button type="button" class="tab" data-tab="controls" role="tab" aria-selected="false">Controls</button>
+        </nav>
+        <div class="dlg-pages">
+          <section class="dlg-page stack" data-tab="graphics">
+            <fieldset>
+              <legend>Quality</legend>
+              <div class="fgrid">
+                <label>Renderer
+                  <select id="set-backend">
+                    <option value="auto">Auto (WebGPU → WebGL2)</option>
+                    <option value="webgpu">WebGPU</option>
+                    <option value="webgl2">WebGL2</option>
+                  </select>
+                </label>
+                <p class="hint">A new renderer applies the next time 3D graphics are turned on.</p>
+                <label class="range">Draw distance
+                  <input id="dd" type="range" min="8" max="512" step="8" />
+                  <span class="val"><output id="dd-val"></output> m</span>
+                </label>
+                <label>Texture size
+                  <select id="tex-size">
+                    <option value="256">256</option>
+                    <option value="512">512</option>
+                    <option value="1024">1024</option>
+                    <option value="2048">2048</option>
+                  </select>
+                </label>
+                <label>Detail
+                  <select id="asset-detail">
+                    <option value="full">Full</option>
+                    <option value="low">Low (smaller downloads)</option>
+                  </select>
+                </label>
+                <label class="range">Max particles
+                  <input id="max-particles" type="range" min="0" max="8000" step="50" />
+                  <span class="val"><output id="particles-val"></output></span>
+                </label>
+                <label class="check"><input id="load-textures" type="checkbox" /> Load textures</label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Light and effects</legend>
+              <div class="fgrid">
+                <label>Shadows
+                  <select id="gfx-shadows">
+                    <option value="0">None</option>
+                    <option value="1">Sun / moon</option>
+                    <option value="2">Sun / moon and projectors</option>
+                  </select>
+                </label>
+                <label>Point lighting
+                  <select id="gfx-lights"><option value="0">None</option><option value="8">Nearest 8 lights</option><option value="32">Full (every light nearby)</option></select>
+                </label>
+                <label>Environment <select id="environment"></select></label>
+                <div class="checks">
+                  <label class="check"><input id="gfx-ao" type="checkbox" /> Ambient occlusion</label>
+                  <label class="check"><input id="gfx-ssr" type="checkbox" /> Screen space reflections</label>
+                  <label class="check"><input id="gfx-mirrors" type="checkbox" /> Mirrors</label>
+                  <label class="check"><input id="gfx-water" type="checkbox" /> Transparent water</label>
+                </div>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>In the view</legend>
+              <div class="checks">
+                <label class="check"><input id="show-hover" type="checkbox" /> Show floating text</label>
+                <label class="check"><input id="show-own" type="checkbox" /> Show my own name tag</label>
+              </div>
+            </fieldset>
+          </section>
+
+          <section class="dlg-page stack" data-tab="general" hidden>
+            <fieldset>
+              <legend>Accounts without graphics</legend>
+              <div class="fgrid">
+                <label class="range">Draw distance
+                  <input id="bot-dd" type="range" min="8" max="256" step="8" />
+                  <span class="val"><output id="bot-dd-val"></output> m</span>
+                </label>
+                <p class="hint">How far around them the simulator sends objects. Shorter uses less bandwidth and memory.</p>
+              </div>
+            </fieldset>
+          </section>
+
+          <section class="dlg-page stack" data-tab="agents" hidden>
+            <fieldset id="mcp-settings">
+              <legend>AI agents (MCP)</legend>
+              <p id="mcp-state" class="small"></p>
+              <div class="fgrid">
+                <label>Address <input id="mcp-url" class="sz-url mono" readonly /></label>
+                <div class="field-row">
+                  <label>Token <input id="mcp-token" class="mono" type="password" readonly /></label>
+                  <button id="mcp-token-show" type="button">Show</button>
+                  <button id="mcp-copy-token" type="button">Copy</button>
+                </div>
+                <label id="mcp-port-row" hidden>Port <span class="inline"><input id="mcp-port" class="sz-port" type="number" min="1024" max="65535" /> <span class="hint">on 127.0.0.1</span></span></label>
+              </div>
+              <div class="row actions wrap">
+                <button id="mcp-copy-cc" type="button">Copy Claude Code command</button>
+                <button id="mcp-copy-json" type="button">Copy MCP configuration</button>
+                <span class="grow"></span>
+                <button id="mcp-new-token" type="button" class="danger">New token</button>
+              </div>
+              <p id="mcp-last" class="muted small"></p>
+              <p class="hint">Agents use only the accounts you switch MCP on for (Account…). Keep the token secret: whoever has it can act as those accounts while this viewer is open.</p>
+            </fieldset>
+          </section>
+
+          <section class="dlg-page stack" data-tab="chats" hidden>
+            <fieldset>
+              <legend>Saving</legend>
+              <label class="check"><input id="cl-enabled" type="checkbox" /> Save chats to files, for every account</label>
+              <div class="checks" id="cl-what">
+                <label class="check"><input id="cl-nearby" type="checkbox" /> Nearby chat</label>
+                <label class="check"><input id="cl-ims" type="checkbox" /> IMs</label>
+                <label class="check"><input id="cl-groups" type="checkbox" /> Group chats</label>
+                <label class="check"><input id="cl-system" type="checkbox" /> The viewer's own notes</label>
+                <label class="check"><input id="cl-daily" type="checkbox" /> A new file each day</label>
+              </div>
+            </fieldset>
+            <fieldset>
+              <legend>Where</legend>
+              <div id="cl-desktop" class="stack" hidden>
+                <div class="fgrid">
+                  <label>Folder <input id="cl-path" class="sz-url mono" type="text" spellcheck="false" /></label>
+                </div>
+                <div class="row actions wrap">
+                  <button id="cl-open" type="button">Open folder</button>
+                  <button id="cl-default" type="button">Use the default folder</button>
+                </div>
+              </div>
+              <div id="cl-browser" class="stack" hidden>
+                <label class="check"><input type="radio" name="cl-where" value="browser" id="cl-in-browser" /> In this browser</label>
+                <label class="check"><input type="radio" name="cl-where" value="folder" id="cl-in-folder" /> In a folder on this computer: <b id="cl-folder-name">none chosen</b></label>
+                <div class="row actions wrap">
+                  <button id="cl-pick" type="button">Choose folder…</button>
+                  <button id="cl-access" type="button" class="primary" hidden>Allow access again</button>
+                </div>
+                <p class="hint" id="cl-browser-note"></p>
+              </div>
+              <p class="hint">Each account gets its own folder. Nearby chat goes to “Nearby chat.txt”, IMs to a file named after the other person, group chats to “Group name (group).txt”.</p>
+            </fieldset>
+            <p id="cl-status" class="status small"></p>
+            <div class="row actions"><button id="cl-history" type="button">Open chat history…</button></div>
+          </section>
+
+          <section class="dlg-page" data-tab="controls" hidden>
+            <p class="hint">Firestorm's default keys and mouse, for the account on screen.</p>
+            <dl class="keys">
+              <dt>W / S or ↑ / ↓</dt><dd>Walk forward / back</dd>
+              <dt>A / D or ← / →</dt><dd>Turn (with Shift: strafe)</dd>
+              <dt>Double-tap and hold W</dt><dd>Run · Ctrl+R: always run</dd>
+              <dt>F / Home</dt><dd>Fly</dd>
+              <dt>E / PgUp</dt><dd>Jump or fly up</dd>
+              <dt>C / PgDn</dt><dd>Crouch or fly down · Shift+C: crouch on / off</dd>
+              <dt>Space</dt><dd>Stop</dd>
+              <dt>M</dt><dd>Mouselook (3D)</dd>
+              <dt>Esc</dt><dd>Reset the view (3D)</dd>
+              <dt>Wheel · R / T</dt><dd>Zoom · roll the camera (3D)</dd>
+              <dt>Alt-click</dt><dd>Focus on a point</dd>
+              <dt>Alt-drag or Alt + WASD</dt><dd>Orbit and zoom</dd>
+              <dt>Ctrl+Alt-drag</dt><dd>Orbit</dd>
+              <dt>Ctrl+Alt+Shift-drag</dt><dd>Pan</dd>
+              <dt>Right-click</dt><dd>Object / avatar menu</dd>
+              <dt>Enter</dt><dd>Chat</dd>
+              <dt>Ctrl+I · Ctrl+B · Ctrl+F</dt><dd>Inventory · Build · Search</dd>
+              <dt>Alt+Shift+S</dt><dd>Sit / stand</dd>
+              <dt>Ctrl+Shift+H</dt><dd>Teleport home</dd>
+              <dt>Alt+Shift+U</dt><dd>Hide the interface around the view</dd>
+              <dt>Alt+Shift+H</dt><dd>Show / hide HUDs</dd>
+            </dl>
+          </section>
+        </div>
+        <div class="row actions"><span class="grow"></span><button value="close" class="primary">Done</button></div>
+      </form>
+    </dialog>
+
+    <!-- tool windows (inventory, outfits, search, build, editors) of the account on screen -->
+    <div id="hud"></div>
+    <div id="ctxmenu" class="ctxmenu" hidden></div>
+    <div id="toasts"></div>
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>

@@ -1,0 +1,46 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import { parseTemplate } from "../client/src/net/template.js";
+import { MessageCodec, zeroEncode, zeroDecode } from "../client/src/net/codec.js";
+
+const tpl = parseTemplate(fs.readFileSync(new URL("../server/data/message_template.msg", import.meta.url), "utf8"));
+const codec = new MessageCodec(tpl);
+
+test("template has core messages", () => {
+  for (const n of ["UseCircuitCode", "AgentUpdate", "ObjectUpdate", "LayerData", "PacketAck", "ChatFromSimulator"]) assert.ok(tpl.byName.get(n), n);
+  assert.equal(tpl.byName.get("PacketAck").id, 0xfffffffb);
+  assert.equal(tpl.byName.get("AgentUpdate").id, 4);
+});
+
+test("zerocode roundtrip", () => {
+  const src = Uint8Array.from([1, 2, 3, 4, 5, 6, 0, 0, 0, 7, 0, 8, ...new Array(300).fill(0), 9]);
+  const enc = zeroEncode(src, 6);
+  const dec = zeroDecode(enc, 6);
+  assert.deepEqual(Array.from(dec), Array.from(src.subarray(6)));
+});
+
+test("encode/decode roundtrip with acks", () => {
+  const blocks = {
+    AgentData: { AgentID: "11111111-2222-3333-4444-555555555555", SessionID: "00000000-0000-0000-0000-000000000001" },
+    ChatData: { Message: "hello world", Type: 1, Channel: 0 },
+  };
+  const pkt = codec.buildPacket("ChatFromViewer", blocks, 42, { reliable: true, acks: [7, 8] });
+  const d = codec.decodePacket(pkt);
+  assert.equal(d.name, "ChatFromViewer");
+  assert.equal(d.seq, 42);
+  assert.ok(d.reliable);
+  assert.deepEqual(d.acks, [7, 8]);
+  assert.equal(d.blocks.AgentData[0].AgentID, blocks.AgentData.AgentID);
+  assert.equal(new TextDecoder().decode(d.blocks.ChatData[0].Message).replace(/\0$/, ""), "hello world");
+});
+
+test("variable blocks and quaternions", () => {
+  const pkt = codec.buildPacket("AgentUpdate", { AgentData: { BodyRotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2], CameraCenter: [1, 2, 3], ControlFlags: 0x2001 } }, 1);
+  const d = codec.decodePacket(pkt);
+  const q = d.blocks.AgentData[0].BodyRotation;
+  assert.ok(Math.abs(q[2] - Math.SQRT1_2) < 1e-6 && Math.abs(q[3] - Math.SQRT1_2) < 1e-6);
+  assert.equal(d.blocks.AgentData[0].ControlFlags, 0x2001);
+  const ack = codec.decodePacket(codec.buildPacket("PacketAck", { Packets: [{ ID: 5 }, { ID: 6 }] }, 2));
+  assert.deepEqual(ack.blocks.Packets.map((p) => p.ID), [5, 6]);
+});

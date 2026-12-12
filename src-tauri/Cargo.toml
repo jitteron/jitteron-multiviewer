@@ -1,0 +1,29 @@
+[package]
+name = "jitteron-multiviewer"
+version = "0.1.0"
+description = "Jitteron Multiviewer: a Second Life viewer for running several accounts"
+edition = "2021"
+rust-version = "1.77.2"
+
+[lib]
+# the _lib suffix avoids a name clash with the binary on Windows
+name = "jitteron_multiviewer_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-http = "2"
+tokio = { version = "1", features = ["net", "sync"] }
+# the MCP endpoint on 127.0.0.1 (src/mcp.rs)
+tiny_http = "0.12"
+base64 = "0.22"
+serde_json = "1"
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+strip = true
