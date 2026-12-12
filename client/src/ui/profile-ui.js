@@ -60,4 +60,4 @@ export class ProfileUI {
 }
 
 // the profile drawing is the Search window's, run against this window's state
-for (const k of ["profile", "profileMeta", "profileTab", "profileItem", "backButton"]) ProfileUI.prototype[k] = SearchUI.prototype[k];
+for (const k of ["profile", "profileMeta", "profileTab", "profileItem", "backButton", "richText", "slurlLink", "teleportPlace"]) ProfileUI.prototype[k] = SearchUI.prototype[k];

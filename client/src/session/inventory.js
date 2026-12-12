@@ -13,7 +13,7 @@ import { IM } from "./agent.js";
 import { LLSD } from "../net/llsd.js";
 
 export const ASSET = { TEXTURE: 0, SOUND: 1, CALLINGCARD: 2, LANDMARK: 3, CLOTHING: 5, OBJECT: 6, NOTECARD: 7, CATEGORY: 8, LSL_TEXT: 10, BODYPART: 13, ANIMATION: 20, GESTURE: 21, LINK: 24, LINK_FOLDER: 25, MESH: 49, SETTINGS: 56, MATERIAL: 57 };
-export const FOLDER = { NONE: -1, TRASH: 14, LOST_FOUND: 16, CURRENT_OUTFIT: 46, OUTFIT: 47, MY_OUTFITS: 48, ROOT: 8 };
+export const FOLDER = { NONE: -1, TRASH: 14, LOST_FOUND: 16, FAVORITE: 23, CURRENT_OUTFIT: 46, OUTFIT: 47, MY_OUTFITS: 48, ROOT: 8 };
 export const WEARABLE_NAMES = ["Shape", "Skin", "Hair", "Eyes", "Shirt", "Pants", "Shoes", "Socks", "Jacket", "Gloves", "Undershirt", "Underpants", "Skirt", "Alpha", "Tattoo", "Physics", "Universal"];
 const BODYPART_TYPES = new Set([0, 1, 2, 3]); // shape, skin, hair, eyes: exactly one each
 const PERM_COPY = 0x8000;
@@ -313,6 +313,24 @@ export class Inventory {
 
   resolve(it) {
     return it.type === ASSET.LINK ? this.items.get(it.assetId) || it : it;
+  }
+
+  /**
+   * The landmarks in the Favorites folder (Firestorm's favorites bar): landmarks
+   * and links to landmarks, by name. Links whose landmark isn't loaded yet are fetched.
+   */
+  async favorites() {
+    const id = [...this.folders.values()].find((f) => !f.library && f.type === FOLDER.FAVORITE)?.id;
+    if (!id) return [];
+    await this.fetch(id);
+    const isLandmark = (it) => it.type === ASSET.LANDMARK || (it.type === ASSET.LINK && it.invType === ASSET.LANDMARK);
+    const list = [...this.kids(id).items].map((i) => this.items.get(i)).filter((it) => it && isLandmark(it));
+    const missing = list.filter((it) => it.type === ASSET.LINK && !this.items.has(it.assetId)).map((it) => it.assetId);
+    if (missing.length) await this.fetchItems(missing).catch(() => {});
+    return list
+      .map((it) => ({ name: it.name || this.resolve(it).name, item: it }))
+      .filter((f) => this.resolve(f.item).type === ASSET.LANDMARK)
+      .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: "base" }));
   }
 
   // ---- actions -------------------------------------------------------------------

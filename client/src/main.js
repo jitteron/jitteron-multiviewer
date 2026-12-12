@@ -444,6 +444,7 @@ function renderTop() {
       ? `Move 3D graphics here from ${graphics.session.label} (only one account at a time)`
       : "Turn 3D graphics on for this account (only one account at a time)";
   $("search-btn").disabled = !on;
+  $("fav-btn").disabled = !on;
   for (const b of document.querySelectorAll("#s-tools [data-panel]")) b.disabled = !on && b.dataset.panel !== "media";
   sideTabButton("ao").classList.toggle("on", !!(on && a.ao?.enabled && a.ao.current));
   // Firestorm's stand / stop flying bar
@@ -1523,6 +1524,29 @@ const needOnline = (s, what) => {
   return false;
 };
 $("ai-btn").onclick = () => openAiChat();
+// Favorites: the landmarks in the account's Favorites folder, as a dropdown; one click teleports
+let favsWasOpen = false; // the menu closes itself on pointerdown, before the button's click
+$("fav-btn").onpointerdown = () => (favsWasOpen = !!document.querySelector(".menu.popup.favs"));
+$("fav-btn").onclick = async () => {
+  if (favsWasOpen) return (favsWasOpen = false); // a second click closes it
+  const s = focused();
+  if (!needOnline(s, "Favorites")) return;
+  const btn = $("fav-btn");
+  const inv = s.agent.inventory;
+  let favs;
+  try {
+    favs = await inv.favorites();
+  } catch (e) {
+    return toast("Favorites", e.message);
+  }
+  if (focused() !== s) return;
+  const items = favs.length
+    ? favs.map((f) => ({ label: f.name, fn: () => inv.teleportToLandmark(f.item) }))
+    : [{ label: "No landmarks in your Favorites folder", disabled: true, fn() {} }];
+  const r = btn.getBoundingClientRect();
+  const menu = popupMenu(r.left, r.bottom + 4, "Teleport to a favourite", items);
+  menu.classList.add("favs");
+};
 $("search-btn").onclick = () => {
   const s = focused();
   if (needOnline(s, "Search")) tools.get(s.id)?.searchUI?.toggle();

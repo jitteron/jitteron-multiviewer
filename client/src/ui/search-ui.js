@@ -513,7 +513,7 @@ export class SearchUI {
     return a;
   }
 
-  /** Profile or pick text, with its SLURLs as teleport links. */
+  /** Profile or pick text, with its SLURLs as teleport links and other web addresses as browser links. */
   richText(text, none = "") {
     const p = document.createElement("p");
     p.className = text ? "about" : "about muted";
@@ -524,12 +524,29 @@ export class SearchUI {
     }
     let at = 0;
     for (const m of findSlurls(s)) {
-      p.append(s.slice(at, m.start), this.slurlLink(m.text, m.place));
+      p.append(...webLinks(s.slice(at, m.start)), this.slurlLink(m.text, m.place));
       at = m.end;
     }
-    p.append(s.slice(at));
+    p.append(...webLinks(s.slice(at)));
     return p;
   }
+}
+
+/** Plain text split into strings and browser links for the http(s) addresses in it. */
+function webLinks(text) {
+  const out = [];
+  const re = /\bhttps?:\/\/[^\s<>"']+/gi;
+  let at = 0, m;
+  while ((m = re.exec(text))) {
+    // leave sentence punctuation (and an unmatched closing bracket) outside the link
+    let url = m[0].replace(/[.,;:!?'"]+$/, "");
+    if (url.endsWith(")") && !url.includes("(")) url = url.slice(0, -1);
+    out.push(text.slice(at, m.index), link(url));
+    at = m.index + url.length;
+    re.lastIndex = at;
+  }
+  out.push(text.slice(at));
+  return out.filter((x) => x !== "");
 }
 
 /** A link that opens in the browser, for http(s) addresses only. */
