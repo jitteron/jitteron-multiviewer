@@ -191,12 +191,9 @@ export class Agent extends Emitter {
     this.nameReqTimer = null;
     this.rlvEnabled = false; // set before signIn: RLV (RestrainedLove API) for this session
     this.rlv = null;
-    this.activeGroup = null; // { id, name } from AgentDataUpdate
-    // The active group the user chose (a group id, NULL_UUID for none; undefined: not known
-    // yet). The grid sometimes reports another one (after a login or a teleport); then this
-    // one is asked for again. Only a choice (activateGroup) or leaving the group changes it.
-    this.wantedGroup = undefined;
-    this.groupRestoredAt = 0;
+    // { id, name, title } as the grid reports it (AgentDataUpdate). The viewer never
+    // changes the active group by itself: only activateGroup does, when it is chosen.
+    this.activeGroup = null;
     this.groups = []; // the account's groups, from AgentGroupDataUpdate (see parseGroupList)
     this.sitTarget = null; // seat uuid while sitting on an object
     this.sitFrom = null; // where we stood before sitting (@standtp)
@@ -605,7 +602,6 @@ export class Agent extends Emitter {
         const d = b.AgentData[0];
         this.activeGroup = { id: d.ActiveGroupID, name: bytesToString(d.GroupName), title: bytesToString(d.GroupTitle) };
         this.emit("active-group", this.activeGroup);
-        this.keepActiveGroup();
         break;
       }
       case "SimulatorViewerTimeMessage": {
@@ -793,7 +789,6 @@ export class Agent extends Emitter {
         const id = b.AgentData[0].GroupID;
         this.setGroups(this.groups.filter((g) => g.id !== id));
         if (this.activeGroup?.id === id) this.activeGroup = null;
-        if (this.wantedGroup === id) this.chooseGroup(NULL_UUID); // left (or was removed from) the group
         this.emit("group-dropped", id);
         break;
       }
@@ -1437,40 +1432,12 @@ export class Agent extends Emitter {
     this.emit("groups", list);
   }
 
-  /** Make a group the active one (NULL_UUID: none): the user's choice, kept from now on. */
-  activateGroup(groupId) {
-    this.chooseGroup(groupId);
-    this.sendActivateGroup(groupId);
-  }
-
-  sendActivateGroup(groupId) {
-    this.region?.circuit.send("ActivateGroup", { AgentData: { AgentID: this.agentId, SessionID: this.sessionId, GroupID: groupId } }, true);
-  }
-
-  chooseGroup(groupId) {
-    const id = String(groupId || NULL_UUID).toLowerCase();
-    if (this.wantedGroup === id) return;
-    this.wantedGroup = id;
-    this.emit("wanted-group", id);
-  }
-
   /**
-   * The grid reported an active group: if it isn't the one the user chose, ask for that
-   * one again (at most every 10 s, so a grid that refuses isn't asked in a loop). Until
-   * the user has chosen, the first group the grid reports is taken as the choice.
+   * Make a group the active one (NULL_UUID: none). The only way this viewer changes
+   * the active group: from the Groups window, or an RLV @setgroup when RLV is on.
    */
-  keepActiveGroup() {
-    const got = String(this.activeGroup?.id || NULL_UUID).toLowerCase();
-    if (this.wantedGroup === undefined) {
-      if (got !== NULL_UUID) this.chooseGroup(got);
-      return;
-    }
-    if (got === this.wantedGroup) return;
-    const now = Date.now();
-    if (now - this.groupRestoredAt < 10000) return;
-    this.groupRestoredAt = now;
-    this.emit("active-group-restored", this.wantedGroup, got);
-    this.sendActivateGroup(this.wantedGroup);
+  activateGroup(groupId) {
+    this.region?.circuit.send("ActivateGroup", { AgentData: { AgentID: this.agentId, SessionID: this.sessionId, GroupID: groupId || NULL_UUID } }, true);
   }
 
   pulseControl(flag) {

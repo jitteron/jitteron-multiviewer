@@ -18,7 +18,6 @@ export const ACCOUNT_DEFAULTS = {
   acceptInventory: false,
   rlv: false, // RestrainedLove API for this account (from its next login)
   mcp: false, // AI agents may use this account through the MCP interface (mcp/)
-  activeGroup: "", // the active group last chosen (a group id, the null id for none; "" not known)
 };
 
 export function hashPassword(password) {

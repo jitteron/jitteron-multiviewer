@@ -230,13 +230,6 @@ export class Session extends Emitter {
     a.on("friends", change("friends"));
     a.on("groups", change("groups"));
     a.on("active-group", change("groups"));
-    // the active group the user chose, kept with the account so a login or teleport can't drop it
-    if (this.account.activeGroup && a.wantedGroup === undefined) a.wantedGroup = this.account.activeGroup;
-    a.on("wanted-group", (id) => {
-      if (this.account.activeGroup === id) return;
-      this.account.activeGroup = id;
-      this.host.saveAccount?.(this.account);
-    });
     a.on("balance", (b) => {
       this.balance = b;
       this.emit("change", "place");

@@ -212,7 +212,7 @@ test("group chat stays out of the chat bar until opened; it counts on the Groups
   assert.equal(s.groupUnread().get(G), 1);
 });
 
-test("the active group stays the one chosen: the grid reporting another (or none) gets it asked for again", async () => {
+test("the viewer never changes the active group by itself: only a choice sends ActivateGroup", async () => {
   const { Agent } = await import("../client/src/session/agent.js");
   const { stringToBytes } = await import("../client/src/net/codec.js");
   const G = "99999999-0000-0000-0000-000000000001", H = "99999999-0000-0000-0000-000000000002", NONE = "00000000-0000-0000-0000-000000000000";
@@ -220,37 +220,27 @@ test("the active group stays the one chosen: the grid reporting another (or none
   a.agentId = "aaaaaaaa-0000-0000-0000-000000000001";
   const sent = [];
   a.region = { circuit: { send: (name, blocks) => sent.push([name, blocks.AgentData?.GroupID]) } };
-  const saved = [];
-  const s = new Session(newAccount({ username: "bot.one", activeGroup: G }), { settings: {}, isOwnAccount: () => false, saveAccount: (acc) => saved.push(acc.activeGroup) });
+  // an account saved by an older version, with a group it used to put back
+  const s = new Session(newAccount({ username: "bot.one", activeGroup: G }), { settings: {}, isOwnAccount: () => false, saveAccount: () => {} });
   s.wire(a);
   const report = (id) => a.handleMessage(a.region, { name: "AgentDataUpdate", blocks: { AgentData: [{ ActiveGroupID: id, GroupName: stringToBytes(""), GroupTitle: stringToBytes("") }] } });
-  // after login the grid says none: the saved choice is asked for again
+  // whatever the grid reports (login, teleport, a change made in another viewer), it is shown, not undone
   report(NONE);
+  report(H);
+  report(NONE);
+  assert.deepEqual(sent, []);
+  assert.equal(a.activeGroup.id, NONE);
+  // choosing one sends it, once
+  a.activateGroup(G);
   assert.deepEqual(sent, [["ActivateGroup", G]]);
   report(G);
-  // a teleport later reports none again: asked again (not more often than every 10 s)
-  a.groupRestoredAt = 0;
-  report(NONE);
-  report(NONE);
-  assert.equal(sent.length, 2);
-  // the user chooses another: that one is kept and saved
-  a.activateGroup(H);
-  assert.deepEqual(sent.at(-1), ["ActivateGroup", H]);
-  assert.equal(s.account.activeGroup, H);
-  assert.deepEqual(saved, [H]);
-  report(H);
-  assert.equal(sent.length, 3, "nothing to restore");
-  // leaving that group clears the choice
+  report(H); // changed elsewhere afterwards: left as it is
+  assert.equal(sent.length, 1);
+  assert.equal(a.activeGroup.id, H);
+  // leaving a group sends nothing either
   a.handleMessage(a.region, { name: "AgentDropGroup", blocks: { AgentData: [{ AgentID: a.agentId, GroupID: H }] } });
-  assert.equal(s.account.activeGroup, NONE);
-  // an account that never chose takes the group the grid first reports
-  const b = new Agent();
-  b.region = { circuit: { send: (name) => sent.push([name]) } };
-  const t = new Session(newAccount({ username: "bot.two" }), { settings: {}, isOwnAccount: () => false, saveAccount: () => {} });
-  t.wire(b);
-  b.handleMessage(b.region, { name: "AgentDataUpdate", blocks: { AgentData: [{ ActiveGroupID: G, GroupName: stringToBytes(""), GroupTitle: stringToBytes("") }] } });
-  assert.equal(t.account.activeGroup, G);
-  assert.equal(sent.length, 3, "and asks for nothing");
+  assert.equal(a.activeGroup, null);
+  assert.equal(sent.length, 1);
 });
 
 test("paying: the transfer the grid wants, an object's pay prices, and what the grid answers in nearby chat", async () => {
