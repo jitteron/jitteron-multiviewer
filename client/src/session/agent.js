@@ -71,6 +71,8 @@ export const IM = {
   TYPING_START: 41,
   TYPING_STOP: 42,
 };
+// IMs whose sender name is an avatar's own (FROM_OBJECT/FROM_TASK carry an object's name)
+const NAME_DIALOGS = new Set([IM.MESSAGE, IM.SESSION_SEND, IM.LURE_USER, IM.REQUEST_TELEPORT, IM.FRIENDSHIP_OFFERED, IM.INVENTORY_OFFERED, IM.TYPING_START, IM.TYPING_STOP]);
 
 class Emitter {
   constructor() {
@@ -656,7 +658,7 @@ export class Agent extends Emitter {
           const first = bytesToString(n.FirstName), last = bytesToString(n.LastName);
           this.names.set(n.ID, last && last !== "Resident" ? `${first} ${last}` : first);
         }
-        this.emit("names");
+        this.emit("names", b.UUIDNameBlock.map((n) => n.ID));
         break;
       case "OnlineNotification":
       case "OfflineNotification":
@@ -1037,7 +1039,11 @@ export class Agent extends Emitter {
       position: m.Position,
       bucket: m.BinaryBucket,
     };
-    if (im.fromName) this.names.set(im.fromId, im.fromName);
+    // The name in an IM is the sender's to write: an object's IM carries its
+    // owner's UUID with the object's (freely chosen) name. Learn names only from
+    // avatars' own messages, and never over one the grid gave (UUIDNameReply),
+    // so nobody can make their UUID show up under someone else's name.
+    if (im.fromName && NAME_DIALOGS.has(im.dialog) && !this.names.has(im.fromId)) this.names.set(im.fromId, im.fromName);
     switch (im.dialog) {
       case IM.TYPING_START:
       case IM.TYPING_STOP:
@@ -1236,6 +1242,27 @@ export class Agent extends Emitter {
     if (v < 1) return null;
     const base = this.appearanceService.endsWith("/") ? this.appearanceService : this.appearanceService + "/";
     return `${base}texture/${avatarId}/${bakeName}/${textureId}`;
+  }
+
+  /**
+   * The grid's own name for an avatar: a fresh UUIDNameRequest, not the cache
+   * (which a name in an IM may have filled). Resolves to null after a timeout.
+   */
+  fetchName(id, timeoutMs = 5000) {
+    return new Promise((resolve) => {
+      let off = () => {};
+      const done = (n) => {
+        clearTimeout(timer);
+        off();
+        resolve(n || null);
+      };
+      const timer = setTimeout(() => done(null), timeoutMs);
+      off = this.on("names", (ids) => {
+        if (Array.isArray(ids) && ids.includes(id)) done(this.names.get(id));
+      });
+      if (!this.region?.circuit) return done(null);
+      this.region.circuit.send("UUIDNameRequest", { UUIDNameBlock: [{ ID: id }] }, true);
+    });
   }
 
   nameOf(id) {

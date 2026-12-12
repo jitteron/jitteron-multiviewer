@@ -242,8 +242,10 @@ export class AiIm {
     const to = this.cfg.imRespondTo;
     if (to === "friends") return !!agent.friends?.has?.(im.fromId);
     if (to === "listed") {
-      const name = String(im.fromName || "").toLowerCase();
-      return (this.cfg.imNames || []).some((n) => n === name || `${n} resident` === name || name.split(" ")[0] === n);
+      // the whole name ("Jane Doe" or "jane.doe"; "jane" for Jane Resident), not just a first name anyone may share
+      const norm = (x) => String(x || "").toLowerCase().trim().replace(/[.\s]+/g, " ").replace(/ resident$/, "");
+      const name = norm(im.fromName);
+      return (this.cfg.imNames || []).some((n) => norm(n) === name);
     }
     return true;
   }

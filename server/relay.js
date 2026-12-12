@@ -13,6 +13,13 @@ import { addressAllowed, toWireAddress, fromWireAddress } from "./netguard.js";
 
 const MAX_PACKET = 4096;
 const LOGOUT_LINGER_MS = 1500; // keep the UDP socket open this long for the sims' replies
+// What a viewer sends is small (agent updates, acks, chat): these limits never
+// get in its way, but keep a relay token from turning this server into a UDP
+// flooder or a reflector against well-known services (DNS, NTP, … on ports
+// below 1024; simulators listen on high ports).
+const MIN_PORT = 1024;
+const MAX_PACKETS_PER_SEC = 500;
+const MAX_BURST = 1000;
 
 const live = new Set(); // relays still open, so a shutting-down server can log them out
 
@@ -108,13 +115,20 @@ export function attachUdpRelay(server, { path = "/ws/udp", authorize, log = cons
     udp.bind(0);
 
     const refused = new Set(); // addresses already reported, so each is logged once
+    let tokens = MAX_BURST;
+    let refilled = Date.now();
     ws.on("message", (data, isBinary) => {
       if (!isBinary || closed) return;
       const buf = Buffer.isBuffer(data) ? data : Buffer.from(data);
       if (buf.length < 7 || buf.length > MAX_PACKET + 6) return;
       const ip = `${buf[0]}.${buf[1]}.${buf[2]}.${buf[3]}`;
       const port = buf.readUInt16BE(4);
-      if (!port) return;
+      if (port < MIN_PORT) return;
+      const now = Date.now();
+      tokens = Math.min(MAX_BURST, tokens + ((now - refilled) / 1000) * MAX_PACKETS_PER_SEC);
+      refilled = now;
+      if (tokens < 1) return;
+      tokens -= 1;
       if (!addressAllowed(ip)) {
         if (!refused.has(ip)) {
           refused.add(ip);

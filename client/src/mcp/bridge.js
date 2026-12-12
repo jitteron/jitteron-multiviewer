@@ -184,10 +184,12 @@ export class McpService {
 
   // ---- answering ---------------------------------------------------------------------
   limiter() {
-    return (what, perMinute) => {
+    // at most `max` of `what` in `windowMs` (a minute unless said)
+    return (what, max, windowMs = 60_000) => {
       const now = Date.now();
-      const list = (this.counts.get(what) || []).filter((t) => now - t < 60_000);
-      if (list.length >= perMinute) return false;
+      what = `${what}/${windowMs}`;
+      const list = (this.counts.get(what) || []).filter((t) => now - t < windowMs);
+      if (list.length >= max) return false;
       list.push(now);
       this.counts.set(what, list);
       return true;

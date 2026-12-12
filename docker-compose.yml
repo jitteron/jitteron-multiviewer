@@ -7,6 +7,9 @@ services:
     environment:
       # Set to true only to reach a grid on a private network (e.g. local OpenSimulator)
       ALLOW_PRIVATE_NETWORKS: ${ALLOW_PRIVATE_NETWORKS:-false}
+      # Login servers besides Second Life and Aditi (comma-separated); ALLOW_ANY_GRID=true for any
+      LOGIN_URIS: ${LOGIN_URIS:-}
+      ALLOW_ANY_GRID: ${ALLOW_ANY_GRID:-false}
       # For a grid on this machine that hands out 127.0.0.1: set to host.docker.internal
       LOOPBACK_ALIAS: ${LOOPBACK_ALIAS:-}
       ASSET_CACHE_MAX_MB: ${ASSET_CACHE_MAX_MB:-2048}

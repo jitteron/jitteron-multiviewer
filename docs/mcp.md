@@ -129,7 +129,7 @@ Without a token, `GET /mcp` describes the service.
 | `object_link` | Link objects into one link set; the first (or `root`) becomes the root. |
 | `object_unlink` | Take prims (`links`) out of a link set, or unlink all of them. |
 | `object_contents` | What a prim holds: scripts, notecards, textures and other items. |
-| `object_content_add` | Put an item from the account's inventory into a prim (scripts start running). |
+| `object_content_add` | Put an item from the account's inventory into a prim (scripts start running). No-copy items are refused: they would leave the inventory. |
 | `object_script` | Write LSL source into a prim: a new script, or over one with `replace`. Compile errors come back. |
 | `object_content_remove` | Delete an item from a prim's contents. Marked destructive. |
 | `upload_begin`, `upload_status`, `upload_inline` | Texture uploads (§5). |
@@ -176,7 +176,8 @@ as base64 in the call instead.
    their alpha. `options.lossless` keeps every pixel.
 4. It uploads it through the `NewFileAgentInventory` capability, which
    charges the account the grid's upload fee (L$10 on Second Life). The
-   upload is refused first when the account's balance is too low.
+   upload is refused first when the account's balance is too low, and after
+   3 uploads in a minute or 20 in an hour (each one costs L$).
 
 The result has the texture's `assetId` (for `object_texture`) and the
 `itemId` of its copy in the inventory: in **Textures**, or in

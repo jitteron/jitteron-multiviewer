@@ -14,7 +14,7 @@ import { keyName, maskName, commandFor, ONE_SHOT } from "./ui/keymap.js";
 import { GFX_DEFAULTS } from "./render/gfx-options.js";
 import { ENVIRONMENT_CHOICES } from "./world/environment.js";
 import { loadAccounts, saveAccounts, newAccount, hashPassword } from "./multi/accounts.js";
-import { Session } from "./multi/session.js";
+import { Session, isWebUrl } from "./multi/session.js";
 import { GraphicsView } from "./multi/graphics.js";
 import { SessionTools } from "./multi/tools.js";
 import { HeadlessMusic } from "./multi/music.js";
@@ -810,7 +810,7 @@ function noticeCard(s, n, onDone) {
   acts.className = "actions";
   n.actions.forEach((act, i) => {
     const b = button(act.label, () => {
-      if (act.url) window.open(act.url, "_blank", "noopener");
+      if (act.url && isWebUrl(act.url)) window.open(act.url, "_blank", "noopener,noreferrer");
       s.answerNotice(n.id, i, input?.value);
       onDone?.();
     });

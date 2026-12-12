@@ -6,19 +6,19 @@ import assert from "node:assert/strict";
 const LOCKED = "http://203.0.113.7:8002/";
 process.env.VIEWER_LOGIN_URI = LOCKED;
 process.env.VIEWER_GRID_NAME = "Test Grid";
-const { loginToSimulator, LOCKED_GRID } = await import("../server/login.js");
+const { loginToSimulator, LOCKED_GRID, deps } = await import("../server/login.js");
 
 async function loginGoesTo(opts) {
-  const realFetch = globalThis.fetch;
+  const realFetch = deps.fetch;
   let url = null;
-  globalThis.fetch = async (u) => {
+  deps.fetch = async (u) => {
     url = String(u);
     throw new Error("stop");
   };
   try {
     await assert.rejects(loginToSimulator({ username: "Test User", password: "pw", ...opts }), /stop/);
   } finally {
-    globalThis.fetch = realFetch;
+    deps.fetch = realFetch;
   }
   return url;
 }

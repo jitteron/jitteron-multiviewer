@@ -5,7 +5,7 @@
 // The response is piped as it arrives (live streams never end), Range is
 // passed on for seeking, and every redirect hop is checked like the first URL.
 import { Readable } from "node:stream";
-import { assertUrlAllowed } from "./netguard.js";
+import { assertUrlAllowed, safeFetch } from "./netguard.js";
 
 const MAX_REDIRECTS = 5;
 const MAX_PER_SESSION = 4; // a music stream and a video, with room for a reconnect
@@ -13,7 +13,7 @@ const PASS_HEADERS = ["content-type", "content-length", "content-range", "accept
 
 const open = new Map(); // session token -> streams open
 
-export async function proxyStream(req, res, url, token, { fetchFn = fetch } = {}) {
+export async function proxyStream(req, res, url, token, { fetchFn = safeFetch } = {}) {
   const target = url.searchParams.get("url") || "";
   if ((open.get(token) || 0) >= MAX_PER_SESSION) return send(res, 429, "too many media streams");
   let u;

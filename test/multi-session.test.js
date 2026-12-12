@@ -33,6 +33,11 @@ function fakeAgent() {
       for (const fn of l.get(ev) || []) fn(...a);
     },
     nameOf: (id) => `name-${id.slice(0, 4)}`,
+    // the grid's names (UUIDNameReply)
+    gridNames: { "dddddddd-0000-0000-0000-000000000004": "Jane", "ffffffff-0000-0000-0000-000000000006": "Mallory Crook" },
+    fetchName(id) {
+      return Promise.resolve(this.gridNames[id] || null);
+    },
     acceptLure: rec("acceptLure"),
     declineLure: rec("declineLure"),
     offerTeleport: rec("offerTeleport"),
@@ -57,13 +62,21 @@ function online(accountFields = {}, own = []) {
 
 const lure = (fromId, fromName) => ({ dialog: IM.LURE_USER, fromId, fromName, sessionId: "lure-1", text: "" });
 
-test("teleport offers: own accounts and listed names are accepted, others wait as a notice", () => {
+test("teleport offers: own accounts and listed names are accepted, others wait as a notice", async () => {
   const own = "bbbbbbbb-0000-0000-0000-000000000002";
   const { s, a } = online({ acceptTeleportsFrom: "Jane Resident, cccccccc-0000-0000-0000-000000000003" }, [own]);
   a.emit("lure", lure(own, "Bot Two"));
   a.emit("lure", lure("dddddddd-0000-0000-0000-000000000004", "jane.resident"));
   a.emit("lure", lure("cccccccc-0000-0000-0000-000000000003", "Someone"));
+  await new Promise((r) => setTimeout(r, 0)); // the listed name is checked with the grid
   assert.equal(a.calls.filter((c) => c[0] === "acceptLure").length, 3);
+  assert.equal(s.notices.length, 0);
+  // someone else writing a listed name into the offer: the grid knows them by another name
+  a.emit("lure", lure("ffffffff-0000-0000-0000-000000000006", "Jane Resident"));
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(a.calls.filter((c) => c[0] === "acceptLure").length, 3);
+  assert.equal(s.notices.length, 1);
+  s.answerNotice(s.notices[0].id, 1);
   assert.equal(s.notices.length, 0);
   a.emit("lure", lure("eeeeeeee-0000-0000-0000-000000000005", "Stranger"));
   assert.equal(a.calls.filter((c) => c[0] === "acceptLure").length, 3);

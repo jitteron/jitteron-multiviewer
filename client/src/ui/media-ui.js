@@ -8,7 +8,9 @@ import { handleToGrid } from "../world/region.js";
 
 const $ = (id) => document.getElementById(id);
 
-export const AUDIO_DEFAULTS = { soundVolume: 0.8, musicVolume: 0.5, mediaVolume: 0.7, audioMuted: false, autoPlayMedia: true };
+// autoPlayMedia off: playing a parcel's media loads it from a host the parcel
+// owner picked, which tells them your address; it waits for Play unless turned on.
+export const AUDIO_DEFAULTS = { soundVolume: 0.8, musicVolume: 0.5, mediaVolume: 0.7, audioMuted: false, autoPlayMedia: false };
 
 export function setupAudio({ agent, world, settings, saveSettings }) {
   for (const [k, v] of Object.entries(AUDIO_DEFAULTS)) settings[k] ??= v;

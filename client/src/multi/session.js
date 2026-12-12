@@ -4,6 +4,15 @@
 import { Agent, IM } from "../session/agent.js";
 import { normalizeLoginUri, sameName } from "./accounts.js";
 
+/** An http(s) address: what a notice may open. */
+export function isWebUrl(u) {
+  try {
+    return /^https?:$/.test(new URL(String(u)).protocol);
+  } catch {
+    return false;
+  }
+}
+
 const NULL_UUID = "00000000-0000-0000-0000-000000000000";
 const MAX_LINES = 500;
 const RECONNECT_DELAYS = [15, 30, 60, 120, 300]; // seconds
@@ -293,7 +302,11 @@ export class Session extends Emitter {
       actions.push({ label: "Ignore", quiet: true });
       this.notice(title, d.message, actions);
     });
-    a.on("load-url", (u) => this.notice(u.objectName, `${u.message}\n${u.url}`, [{ label: "Open", primary: true, url: u.url }, { label: "Ignore" }]));
+    // llLoadURL: any object can send one, so only web addresses get an Open button
+    // (not javascript:, data:, file: or a protocol that starts a program)
+    a.on("load-url", (u) =>
+      this.notice(u.objectName, `${u.message}\n${u.url}`, isWebUrl(u.url) ? [{ label: "Open", primary: true, url: u.url }, { label: "Ignore" }] : [{ label: "OK" }]),
+    );
     a.on("alert", (msg) => msg && this.notice("Notice", msg, [{ label: "OK" }]));
     a.on("object-properties", (p) =>
       this.notice(p.name || "Object", `${p.description ? p.description + "\n" : ""}Owner: ${a.nameOf(p.owner)}${p.saleType ? `\nFor sale: L$${p.salePrice}` : ""}`, [{ label: "OK" }]),
@@ -385,15 +398,31 @@ export class Session extends Emitter {
     if (im.dialog === IM.REQUEST_TELEPORT) {
       return this.notice("Teleport request", `${im.fromName}: ${im.text || "requests a teleport"}`, [{ label: "Send offer", primary: true, fn: () => a.offerTeleport(im.fromId) }, { label: "Ignore" }]);
     }
-    const allowed = acc.acceptTeleportsFrom
+    const listed = acc.acceptTeleportsFrom
       .split(",")
       .map((s) => s.trim())
-      .filter(Boolean)
-      .some((w) => w === "*" || w.toLowerCase() === String(im.fromId).toLowerCase() || sameName(w, im.fromName));
+      .filter(Boolean);
+    const allowed = listed.some((w) => w === "*" || w.toLowerCase() === String(im.fromId).toLowerCase());
     if (allowed || (acc.trustOwnAccounts && this.host.isOwnAccount(im.fromId))) {
       this.system(`Accepting teleport from ${im.fromName}`);
       return a.acceptLure(im);
     }
+    // A listed name: the name in the offer is the sender's to write, so it only
+    // counts when the grid gives that name for the sender's UUID too.
+    if (listed.some((w) => sameName(w, im.fromName)) && a.fetchName) {
+      return a.fetchName(im.fromId).then((real) => {
+        if (real && listed.some((w) => sameName(w, real))) {
+          this.system(`Accepting teleport from ${real}`);
+          return a.acceptLure(im);
+        }
+        this.lureNotice(im);
+      });
+    }
+    this.lureNotice(im);
+  }
+
+  lureNotice(im) {
+    const a = this.agent;
     this.notice("Teleport offer", `${im.fromName}: ${im.text || "offers a teleport"}`, [
       { label: "Teleport", primary: true, fn: () => a.acceptLure(im) },
       { label: "Decline", fn: () => a.declineLure(im) },

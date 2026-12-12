@@ -385,7 +385,7 @@ export class AiChatWindow {
     });
     // the main switch takes effect at once, like the per-person ones
     i.imEnabled.onchange = () => this.chat?.update({ imEnabled: i.imEnabled.checked });
-    this.imNamesRow = field("Answer these people", i.imNames, "Matched on their name, ignoring case. A first name matches that person's whole name.");
+    this.imNamesRow = field("Answer these people", i.imNames, "Their whole name, ignoring case (jane.doe or Jane Doe; just jane for Jane Resident).");
     i.imRespondTo.onchange = () => (this.imNamesRow.hidden = i.imRespondTo.value !== "listed");
     const f = el(
       "form",

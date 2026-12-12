@@ -27,7 +27,7 @@ import { loginToSimulator, GRIDS, LOCKED_GRID } from "./login.js";
 import { attachUdpRelay, closeAllRelays } from "./relay.js";
 import { attachCapSocket } from "./capsocket.js";
 import { proxyStream } from "./stream.js";
-import { assertUrlAllowed, aliasUrl, initLoopbackAlias, initAllowHosts } from "./netguard.js";
+import { assertUrlAllowed, safeFetch, initLoopbackAlias, initAllowHosts } from "./netguard.js";
 import { attachMcp } from "./mcp.js";
 import { attachAiProxy } from "./ai-proxy.js";
 import { ensureTemplate, TEMPLATE_PATH, ensureCharacter, CHARACTER_DIR, CHARACTER_FILES } from "./fetch-template.js";
@@ -86,6 +86,29 @@ const MIME = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+// The page shows text other people wrote (names, chat, object and profile text).
+// The client escapes it; this policy is the second line: no inline script, no
+// plugins, no framing. 'unsafe-eval': the texture decoder's WebAssembly glue
+// (Emscripten embind) builds functions with new Function in its worker, and
+// some browsers give a worker the page's policy. Media and pictures come from
+// any http(s) host (parcel music, map tiles).
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self' 'wasm-unsafe-eval' 'unsafe-eval'",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' blob: data: https: http:",
+  "media-src 'self' blob: data: https: http:",
+  "connect-src 'self' ws: wss: https: http: blob: data:",
+  "worker-src 'self' blob:",
+  "font-src 'self' data:",
+  "object-src 'none'",
+  "frame-src 'none'",
+  "base-uri 'none'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join("; ");
+const PAGE_HEADERS = { "Content-Security-Policy": CSP, "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY" };
+
 function sendJson(res, status, obj) {
   const body = JSON.stringify(obj);
   res.writeHead(status, { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body), "Cache-Control": "no-store" });
@@ -106,7 +129,17 @@ async function readBody(req, limit = 8 * 1024 * 1024) {
 // Diagnostics reports from viewers opened with ?diag (devices we can't debug
 // directly, like phones): kept as files next to the asset cache, newest 50.
 const DIAG_DIR = path.join(path.dirname(CACHE_DIR), "diag");
+// Anyone may send one (the device may not be logged in), so a few per address an hour.
+const DIAG_PER_HOUR = 10;
+const diagCounts = new Map(); // address -> times
 async function saveDiagnostics(req, res) {
+  const who = req.socket.remoteAddress || "";
+  const now = Date.now();
+  const recent = (diagCounts.get(who) || []).filter((t) => now - t < 3_600_000);
+  if (recent.length >= DIAG_PER_HOUR) return sendJson(res, 429, { error: "too many reports" });
+  recent.push(now);
+  diagCounts.set(who, recent);
+  if (diagCounts.size > 10_000) diagCounts.clear();
   const body = await readBody(req, 256 * 1024);
   let report;
   try {
@@ -119,7 +152,9 @@ async function saveDiagnostics(req, res) {
   await fs.promises.writeFile(path.join(DIAG_DIR, name), JSON.stringify(report, null, 1));
   const files = (await fs.promises.readdir(DIAG_DIR)).sort();
   for (const f of files.slice(0, Math.max(0, files.length - 50))) await fs.promises.rm(path.join(DIAG_DIR, f), { force: true });
-  console.log(`[diag] ${name} ${String(report.ua || "").slice(0, 80)} errors=${report.errors?.length ?? 0}`);
+  // the sender wrote it: no line breaks or control characters in our log
+  const ua = String(report?.ua || "").replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ").slice(0, 80);
+  console.log(`[diag] ${name} ${ua} errors=${Array.isArray(report?.errors) ? report.errors.length : 0}`);
   return sendJson(res, 200, { ok: true });
 }
 
@@ -130,8 +165,10 @@ function tokenFrom(req, url) {
 async function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (rel.endsWith("/")) rel += "index.html";
-  const file = path.normalize(path.join(DIST, rel));
-  if (!file.startsWith(path.normalize(DIST))) {
+  const root = path.resolve(DIST);
+  const file = path.resolve(path.join(root, rel));
+  // inside dist itself, not a sibling folder whose name starts the same (dist2/…)
+  if (file !== root && !file.startsWith(root + path.sep)) {
     res.writeHead(403).end();
     return;
   }
@@ -150,6 +187,7 @@ async function serveStatic(req, res, url) {
       "Content-Type": MIME[ext] || "application/octet-stream",
       "Content-Length": st.size,
       "Cache-Control": immutable ? "public, max-age=31536000, immutable" : "no-cache",
+      ...(ext === ".html" ? PAGE_HEADERS : { "X-Content-Type-Options": "nosniff" }),
     });
     if (req.method === "HEAD") return res.end();
     fs.createReadStream(target).pipe(res);
@@ -206,7 +244,8 @@ async function callCap({ target, method = "POST", headers = {}, body, timeout = 
   const onAbort = () => ac.abort();
   signal?.addEventListener("abort", onAbort);
   try {
-    const upstream = await fetch(aliasUrl(target), { method, headers: { ...headers, "User-Agent": "Jitteron Multiviewer" }, body, signal: ac.signal, redirect: "follow" });
+    // safeFetch checks every redirect hop and the address it connects to, not just this URL
+    const upstream = await safeFetch(target, { method, headers: { ...headers, "User-Agent": "Jitteron Multiviewer" }, body, signal: ac.signal });
     const out = {};
     for (const h of PASS_RES_HEADERS) {
       const v = upstream.headers.get(h);
@@ -365,7 +404,7 @@ async function proxyAsset(req, res, { cap, param = "texture_id", id = "", range 
       if (param !== "bake") u.searchParams.set(param, id);
       const headers = { "User-Agent": "Jitteron Multiviewer", Accept: ASSET_ACCEPT[param] || "*/*" };
       if (range) headers.Range = `bytes=${start}-${endIncl}`;
-      const r = await fetch(aliasUrl(u.toString()), { headers, signal: AbortSignal.timeout(90_000) });
+      const r = await safeFetch(u.toString(), { headers, signal: AbortSignal.timeout(90_000) });
       if (!r.ok) throw Object.assign(new Error(`upstream ${r.status}`), { status: r.status });
       let buf = Buffer.from(await r.arrayBuffer());
       // Never keep a short read: it would be served from the cache forever.

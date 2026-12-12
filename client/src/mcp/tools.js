@@ -4,7 +4,7 @@
 // returns plain data, or { content } when it has pictures. Throwing a
 // ToolError tells the agent what went wrong in words it can act on.
 //
-// The context (bridge.js): { viewer, uploads, limit(what, perMinute), uploadBase }
+// The context (bridge.js): { viewer, uploads, limit(what, max, windowMs = a minute), uploadBase }
 //   viewer.sessions()                every account in the viewer (multi/session.js)
 //   viewer.graphicsSession()         the one with the 3D view, or null
 //   viewer.useGraphics(session)      move the 3D view to it (resolves when it draws)
@@ -382,6 +382,15 @@ function note(s, text) {
 }
 
 const PERM = { MOVE: 0x80000, MODIFY: 0x4000, COPY: 0x8000, TRANSFER: 0x2000 };
+
+// Every upload costs the account L$ (the grid's fee), and an agent can be talked
+// into things by what it reads in world: so a few a minute, and a cap an hour.
+const UPLOADS_PER_MINUTE = 3;
+const UPLOADS_PER_HOUR = 20;
+function uploadAllowed(ctx) {
+  if (!ctx.limit("upload", UPLOADS_PER_MINUTE)) fail(`At most ${UPLOADS_PER_MINUTE} uploads a minute.`);
+  if (!ctx.limit("upload", UPLOADS_PER_HOUR, 3_600_000)) fail(`At most ${UPLOADS_PER_HOUR} uploads an hour (each costs L$): ask the user before going on.`);
+}
 
 // What the grid says about the account and an object in every object update
 // (FLAGS_OBJECT_MODIFY, _YOU_OWNER, _MOVE). The update's own OwnerID is usually
@@ -1165,7 +1174,7 @@ export const TOOLS = [
   {
     name: "object_content_add",
     title: "Put an inventory item into a prim",
-    description: "Put an item from the account's inventory (`item`: an id from inventory_list) into a prim the account may modify, as dragging it onto the Content tab does: a texture, notecard, sound, animation, landmark, object, script and so on. A script starts running unless `running` is false. A no-copy item leaves the inventory. `link` picks the prim of a link set. To write a new script from source, use object_script.",
+    description: "Put an item from the account's inventory (`item`: an id from inventory_list) into a prim the account may modify, as dragging it onto the Content tab does: a texture, notecard, sound, animation, landmark, object, script and so on. A script starts running unless `running` is false. No-copy items are refused (they would leave the inventory). `link` picks the prim of a link set. To write a new script from source, use object_script.",
     inputSchema: obj({ account: S.account, object: S.object, link: S.link, item: { type: "string" }, running: { type: "boolean", description: "Scripts: start it (default true)." } }, ["object", "item"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);
@@ -1175,6 +1184,9 @@ export const TOOLS = [
       if (it.type === ASSET.LINK) it = inv.resolve(it) || fail("That is a link whose item is not loaded: list the folder it points to first.");
       if (it.type === ASSET.LINK_FOLDER || it.type === ASSET.CATEGORY) fail("That is a folder: add its items one by one.");
       if (it.owner && it.owner !== s.agent.agentId) fail("That item is in the Library, not the account's inventory: copy it to the inventory first.");
+      // A no-copy item would leave the inventory for good, and a script in the prim
+      // could then give it to anyone: that is for the user to do, not an agent.
+      if (!(it.ownerMask & PERM.COPY)) fail("That item is no-copy: putting it into a prim takes it out of the inventory, so ask the user to do it themselves.");
       const { ag, region, root, o, link, label } = await editablePrim(s, a, ctx);
       if (!ctx.limit("contents", 30)) fail("At most 30 content changes a minute.");
       const before = new Set((await contentsOf(ag, region, o)).map((x) => x.itemId));
@@ -1185,7 +1197,6 @@ export const TOOLS = [
       return {
         account: accountName(s), object: root.fullId, prim: o.localId, link,
         ...(added ? { added: contentView(added) } : { note: "Sent; the item did not show in the contents within 8 s (the grid may refuse it: no-transfer items only go into your own objects)." }),
-        ...(!(it.ownerMask & PERM.COPY) ? { inventory: "It was no-copy, so it left the inventory." } : {}),
       };
     },
   },
@@ -1276,6 +1287,7 @@ export const TOOLS = [
     inputSchema: obj({ account: S.account, name: { type: "string" }, options: { type: "object", additionalProperties: true } }, ["name"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);
+      uploadAllowed(ctx);
       const u = await ctx.uploads.begin(s, a.name, a.options || {});
       return {
         uploadId: u.id, account: accountName(s), name: u.name, url: u.url, method: "PUT", expiresInSeconds: u.expiresIn, maxBytes: u.maxBytes, fee: u.price === null ? "unknown" : `L$${u.price}`,
@@ -1311,6 +1323,7 @@ export const TOOLS = [
       } catch {
         fail("base64 is not valid base64.");
       }
+      uploadAllowed(ctx);
       const u = await ctx.uploads.begin(s, a.name, a.options || {});
       const r = await ctx.uploads.receive(u.id, data);
       if (r.state === "failed") fail(r.error);

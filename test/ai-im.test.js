@@ -122,6 +122,10 @@ test("who it answers: friends, or listed names", async () => {
   await sleep(100);
   assert.deepEqual(agent.ims.map((x) => x[0]), [CY]);
   c.update({ imRespondTo: "listed", imNames: "bob" });
+  agent.im(BOB, "Bob Smith", "hello again"); // a first name alone is not his name
+  await sleep(100);
+  assert.deepEqual(agent.ims.map((x) => x[0]), [CY]);
+  c.update({ imRespondTo: "listed", imNames: "bob.smith" });
   agent.im(BOB, "Bob Smith", "hello again");
   agent.im(CY, "Cy Friend", "and me");
   await sleep(100);

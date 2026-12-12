@@ -5,7 +5,7 @@ A Second Life viewer for running **several accounts at once** (bots and alts). E
 
 ## Using it
 
-- **Accounts** (left): add accounts with **+ Add account**. Each account has a grid (Second Life, Aditi or any login URI), a start location and bot options. A remembered password is stored in the browser as the hash the login protocol sends (`$1$` + MD5), as desktop viewers store it. Without one, the viewer asks for the password at login.
+- **Accounts** (left): add accounts with **+ Add account**. Each account has a grid (Second Life, Aditi or any login URI; through the relay server, only the grids it allows, see below), a start location and bot options. A remembered password is stored in the browser as the hash the login protocol sends (`$1$` + MD5), as desktop viewers store it. Without one, the viewer asks for the password at login.
 - **The logo** shows a blank page where an account's page would be; click it again, or click an account, to bring the account's page back. **«** folds the sidebar down to a slim rail with the accounts' initials, and **»** opens it again.
 - **Log in all / Log out all**: logs in every account with a remembered password, three seconds apart.
 - **3D off / 3D on** (top bar): graphics for the selected account. While another account has them, a banner offers **Show it** or **Move here**. The 3D view stops drawing while you look at a different account.
@@ -58,7 +58,7 @@ cd multiviewer
 docker compose up --build
 ```
 
-Open <http://localhost:8081> (`MULTIVIEWER_PORT`, so it can run next to the viewer on 8080). The relay takes the same variables as the [viewer's](../viewer/README.md#run-it-with-docker) (`ALLOW_PRIVATE_NETWORKS`, `LOOPBACK_ALIAS`, `VIEWER_LOGIN_URI`, asset cache, …). The login channel defaults to `Jitteron Multiviewer` (`VIEWER_CHANNEL`). AI agents connect to the relay's address + `/mcp` ([docs/mcp.md](docs/mcp.md)); `MCP_ENABLED=false` switches that off. The AI chat reaches xAI through the relay's `/api/ai` (only for logged-in viewers, only to `AI_PROXY_HOSTS`, default `api.x.ai`).
+Open <http://localhost:8081> (`MULTIVIEWER_PORT`, so it can run next to the viewer on 8080). The relay takes the same variables as the [viewer's](../viewer/README.md#run-it-with-docker) (`ALLOW_PRIVATE_NETWORKS`, `LOOPBACK_ALIAS`, `VIEWER_LOGIN_URI`, asset cache, …). The login channel defaults to `Jitteron Multiviewer` (`VIEWER_CHANNEL`). The relay logs in only to Second Life, Aditi and the login URIs in `LOGIN_URIS` (comma-separated), because a successful login gives the browser a relay token for UDP and capability traffic; `ALLOW_ANY_GRID=true` lets any login URI through, for a relay only you can reach. AI agents connect to the relay's address + `/mcp` ([docs/mcp.md](docs/mcp.md)); `MCP_ENABLED=false` switches that off. The AI chat reaches xAI through the relay's `/api/ai` (only for logged-in viewers, only to `AI_PROXY_HOSTS`, default `api.x.ai`).
 
 Without Compose:
 
@@ -99,7 +99,7 @@ npm run dev              # relay on :8080 + Vite on :5173 (proxied)
 npm test
 ```
 
-`node test/mock-grid.js` starts a fake grid (see the viewer's README). Start the relay with `ALLOW_PRIVATE_NETWORKS=true` and add accounts with grid **Other grid**, login URI `http://127.0.0.1:9100/` and any username and password. Several accounts can log in to it at once.
+`node test/mock-grid.js` starts a fake grid (see the viewer's README). Start the relay with `ALLOW_PRIVATE_NETWORKS=true ALLOW_ANY_GRID=true` (or `LOGIN_URIS=http://127.0.0.1:9100/`) and add accounts with grid **Other grid**, login URI `http://127.0.0.1:9100/` and any username and password. Several accounts can log in to it at once.
 
 ## How it's built
 
