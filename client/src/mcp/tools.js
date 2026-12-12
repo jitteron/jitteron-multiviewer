@@ -15,6 +15,7 @@ import { ASSET, itemKind } from "../session/inventory.js";
 import { PRIM_TYPES } from "../session/build.js";
 import { sameName } from "../multi/accounts.js";
 import { GUIDE, guideSection } from "./guide.js";
+import { UPLOAD_TYPES, DEFAULT_MAX_MESH_FEE } from "./uploads.js";
 
 export class ToolError extends Error {}
 const fail = (msg) => {
@@ -1282,23 +1283,27 @@ export const TOOLS = [
   // ---- uploads -----------------------------------------------------------------
   {
     name: "upload_begin",
-    title: "Get a URL to upload a texture",
-    description: "Start a texture upload for an account: returns a URL (good for 30 minutes, one file). PUT a picture's bytes to it (for example: curl -T sign.png \"<url>\"): PNG, JPEG, WebP, GIF or BMP, up to 16 MB. It is scaled to power-of-two sides (at most options.maxSize, default 1024, up to 2048), encoded as JPEG 2000 and uploaded to the grid, which charges the account its upload fee (viewer_info: usually L$10). The reply, and upload_status, give the texture's asset id and inventory item. options: maxSize, lossless (bigger, sharper), folder (an inventory folder path; default Textures), description.",
-    inputSchema: obj({ account: S.account, name: { type: "string" }, options: { type: "object", additionalProperties: true } }, ["name"]),
+    title: "Get a URL to upload a texture or a mesh",
+    description: "Start an upload for an account: returns a URL (good for 30 minutes, one file). PUT the file's bytes to it (for example: curl -T sign.png \"<url>\"), up to 16 MB. The grid charges the account its upload fee. The reply, and upload_status, give the result.\n" +
+      "type \"texture\" (default): a picture (PNG, JPEG, WebP, GIF or BMP), scaled to power-of-two sides (at most options.maxSize, default 1024, up to 2048) and encoded as JPEG 2000; the fee is fixed (viewer_info: usually L$10). options: maxSize, lossless (bigger, sharper), folder (an inventory folder path; default Textures), description.\n" +
+      `type "mesh": a glTF 2.0 model (.glb, or .gltf with embedded buffers; Y up, metres), at most 8 materials (one face each) and 65535 vertices a material, at most 64 m a side. It becomes an object in the inventory (Objects) to rez with inventory_rez. The grid prices it by its complexity: the upload stops, uncharged, when the fee is over options.maxFee (default L$${DEFAULT_MAX_MESH_FEE}); options.quote: true only asks the fee and land impact. options: scale (times the model's size), zUp (the model is Z up already), lod ("auto": simpler copies for distance, lower land impact; "same": the full model at every distance), maxFee, quote, folder, description. Physics is the bounding box; textures in the model are not uploaded.`,
+    inputSchema: obj({ account: S.account, name: { type: "string" }, type: { type: "string", enum: UPLOAD_TYPES }, options: { type: "object", additionalProperties: true } }, ["name"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);
       uploadAllowed(ctx);
-      const u = await ctx.uploads.begin(s, a.name, a.options || {});
+      const type = a.type || "texture";
+      const u = await ctx.uploads.begin(s, a.name, a.options || {}, type);
       return {
-        uploadId: u.id, account: accountName(s), name: u.name, url: u.url, method: "PUT", expiresInSeconds: u.expiresIn, maxBytes: u.maxBytes, fee: u.price === null ? "unknown" : `L$${u.price}`,
-        how: `curl -sS -T <picture> "${u.url}"   (any HTTP client: PUT or POST the raw bytes; no headers needed). The reply is JSON with the result; upload_status {"upload": "${u.id}"} gives it again.`,
+        uploadId: u.id, type, account: accountName(s), name: u.name, url: u.url, method: "PUT", expiresInSeconds: u.expiresIn, maxBytes: u.maxBytes,
+        fee: type === "mesh" ? `quoted by the grid when the model arrives; the upload stops above L$${a.options?.maxFee ?? DEFAULT_MAX_MESH_FEE} (options.maxFee)` : u.price === null ? "unknown" : `L$${u.price}`,
+        how: `curl -sS -T <${type === "mesh" ? "model.glb" : "picture"}> "${u.url}"   (any HTTP client: PUT or POST the raw bytes; no headers needed). The reply is JSON with the result; upload_status {"upload": "${u.id}"} gives it again.`,
       };
     },
   },
   {
     name: "upload_status",
     title: "What an upload became",
-    description: "The state of an upload (waiting, working, done, failed, lapsed) and its result: the texture's asset id, inventory item, size. Without `upload`: the recent uploads.",
+    description: "The state of an upload (waiting, working, done, failed, lapsed) and its result: a texture's asset id, inventory item and size; a mesh's inventory item, fee, land impact, size and faces. Without `upload`: the recent uploads.",
     inputSchema: obj({ upload: { type: "string" } }),
     readOnly: true,
     run(a, ctx) {
@@ -1310,9 +1315,9 @@ export const TOOLS = [
   },
   {
     name: "upload_inline",
-    title: "Upload a texture in the call",
-    description: "Upload a texture without a URL, for agents that cannot make HTTP requests: the picture as `base64` (up to about 3 MB of base64). Same options, fee and result as upload_begin + PUT.",
-    inputSchema: obj({ account: S.account, name: { type: "string" }, base64: { type: "string" }, options: { type: "object", additionalProperties: true } }, ["name", "base64"]),
+    title: "Upload a texture or a mesh in the call",
+    description: "Upload without a URL, for agents that cannot make HTTP requests: the file as `base64` (up to about 3 MB of base64). `type` texture (default) or mesh. Same options, fee and result as upload_begin + PUT.",
+    inputSchema: obj({ account: S.account, name: { type: "string" }, type: { type: "string", enum: UPLOAD_TYPES }, base64: { type: "string" }, options: { type: "object", additionalProperties: true } }, ["name", "base64"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);
       if (a.base64.length > 4 * 1024 * 1024) fail("That is too large to send inline: use upload_begin and PUT the file to its URL.");
@@ -1324,7 +1329,7 @@ export const TOOLS = [
         fail("base64 is not valid base64.");
       }
       uploadAllowed(ctx);
-      const u = await ctx.uploads.begin(s, a.name, a.options || {});
+      const u = await ctx.uploads.begin(s, a.name, a.options || {}, a.type || "texture");
       const r = await ctx.uploads.receive(u.id, data);
       if (r.state === "failed") fail(r.error);
       return r;

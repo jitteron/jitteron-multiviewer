@@ -69,6 +69,31 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   0 top, 1..4 the sides, 5 bottom. \`wholeSet\` does every prim of a link set.
   \`look\` at it afterwards.
 
+## Meshes
+
+- \`upload_begin\` with \`type: "mesh"\` takes a glTF 2.0 model: a \`.glb\`,
+  or a \`.gltf\` with its buffers embedded as data: URIs. PUT it to the URL
+  as with a texture; \`upload_inline\` with \`type: "mesh"\` takes it as base64.
+- glTF is Y up and in metres; it is turned Z up for Second Life
+  (\`options.zUp: true\` if the model is Z up already). \`options.scale\`
+  multiplies its size. At most 64 m a side.
+- Each material becomes one face (face 0, 1, … in the order they first
+  appear): at most 8 materials, and 65535 vertices a material. The base
+  colour is kept; textures in the model are not uploaded: upload them as
+  textures and put them on with \`object_texture\`.
+- Lower LODs are simpler copies made by the viewer, which keeps the land
+  impact down. \`options.lod: "same"\` keeps the full model at every distance
+  (higher land impact). Physics is the bounding box.
+- The grid prices a mesh by its complexity. The fee is asked first: the
+  upload stops, uncharged, when it is over \`options.maxFee\` (default L$50).
+  \`options.quote: true\` only asks: fee, land impact, size, faces, triangles.
+  Ask the user before spending more than they expect.
+- The result has \`itemId\`: the object in the account's Objects folder (or
+  \`options.folder\`). Rez it with \`inventory_rez\`, then \`look\` at it.
+- Second Life only takes meshes from accounts allowed to upload them (payment
+  information on file and the mesh upload terms accepted). The grid's reason
+  comes back when it refuses.
+
 ## Chat
 
 - \`chat_read\` lists the conversations (nearby chat is \`local\`, IMs and
@@ -120,7 +145,7 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 ## Not included
 
 - Editing prim shapes (cuts, hollow, twist).
-- Uploading meshes, sounds or animations: textures only.
+- Uploading sounds or animations: textures and meshes only.
 - Giving items or L$, buying, and anything with the account's password.
 `;
 

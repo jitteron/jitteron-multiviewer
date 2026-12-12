@@ -23,6 +23,8 @@ const { Uploads } = await import("../client/src/mcp/uploads.js");
 const { parseTextureEntry } = await import("../client/src/world/objects.js");
 const { attachMcp, routeOf } = await import("../server/mcp.js");
 const { JpxImage } = require("jpeg2000");
+const { toXML } = await import("../client/src/net/llsd.js");
+const { glb, box } = await import("./glb.js");
 
 // the encoder in Node: the .wasm from the package, no fetch
 const nodeOpenjpeg = () => {
@@ -670,6 +672,88 @@ test("upload_begin gives a one-use URL; a second send, a wrong id and too little
   assert.match(v.error, /costs L\$10 and Bot One has L\$3/);
   const bad = await call(ctx, "upload_begin", { name: "x", options: { kind: "mesh" } });
   assert.match(bad.text, /Unknown option "kind"/);
+});
+
+// a grid that quotes a mesh's fee, then takes the model at the uploader URL
+function meshAgent(fee = 12) {
+  const a = uploadAgent();
+  a.inventory.folders.set("obj", { id: "obj", parent: "root", name: "Objects", type: 6 });
+  a.region.caps = { NewFileAgentInventory: "https://sim/cap/nfai" };
+  a.caps = {
+    async llsd(url, body) {
+      a.calls.push(["quote", url, body]);
+      return { state: "upload", uploader: "https://sim/cap/uploader", upload_price: fee, data: { model_streaming_cost: 2.4, physics_cost: 0.7, simulation_cost: 0.5, upload_price: fee } };
+    },
+    async request(url, opts) {
+      a.calls.push(["send", url, opts.body]);
+      return { ok: true, status: 200, bytes: new TextEncoder().encode(toXML({ state: "complete", new_asset: "ffffffff-0000-0000-0000-000000000016", new_inventory_item: "ffffffff-0000-0000-0000-000000000017" })) };
+    },
+  };
+  return a;
+}
+
+test("upload_inline type mesh: the model is quoted, then sent to the uploader, and lands in Objects", async () => {
+  const s = account({ mcp: true }, meshAgent());
+  const ctx = context([s]);
+  const model = glb({ prims: [{ ...box([-1, 0, -1], [1, 0.5, 1]), material: 0 }], materials: [{ name: "Stone", color: [0.2, 0.2, 0.2, 1] }] });
+  const r = await call(ctx, "upload_inline", { name: "Bench", type: "mesh", base64: Buffer.from(model).toString("base64") });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.type, "mesh");
+  assert.equal(r.data.state, "done");
+  const res = r.data.result;
+  assert.equal(res.itemId, "ffffffff-0000-0000-0000-000000000017");
+  assert.equal(res.fee, "L$12");
+  assert.equal(res.landImpact, 2);
+  assert.deepEqual(res.size, [2, 2, 0.5]);
+  assert.equal(res.faces[0].name, "Stone");
+  assert.match(res.use, /inventory_rez \{"item": "ffffffff-0000-0000-0000-000000000017"\}/);
+
+  const [, url, body] = s.agent.calls.find((c) => c[0] === "quote");
+  assert.equal(url, "https://sim/cap/nfai");
+  assert.equal(body.asset_type, "mesh");
+  assert.equal(body.inventory_type, "object");
+  assert.equal(body.folder_id.v, "obj");
+  assert.equal(body.texture_folder_id.v, "tex");
+  const inst = body.asset_resources.instance_list[0];
+  assert.equal(inst.mesh, 0);
+  assert.deepEqual(inst.scale.map((v) => v.v), [2, 2, 0.5]);
+  assert.equal(inst.face_list.length, 1);
+  const asset = body.asset_resources.mesh_list[0];
+  assert.ok(asset instanceof Uint8Array && asset.length > 100);
+  const sent = s.agent.calls.find((c) => c[0] === "send");
+  assert.equal(sent[1], "https://sim/cap/uploader");
+  assert.equal(sent[2], body.asset_resources, "the uploader gets the same resources");
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: uploading mesh "Bench" \(12 triangles, 1 face, L\$12\)/);
+});
+
+test("mesh uploads: quote charges nothing, a fee over maxFee stops it, bad models and options are refused", async () => {
+  const model = Buffer.from(glb({ prims: [box([0, 0, 0], [1, 1, 1])] })).toString("base64");
+  const s = account({ mcp: true }, meshAgent(80));
+  const ctx = context([s]);
+  const q = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model, options: { quote: true } });
+  assert.equal(q.data.result.quote, true);
+  assert.equal(q.data.result.fee, "L$80");
+  assert.ok(!s.agent.calls.some((c) => c[0] === "send"));
+
+  const over = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model });
+  assert.equal(over.isError, true);
+  assert.match(over.text, /costs L\$80, more than options\.maxFee \(L\$50\)\. Nothing was charged/);
+  assert.ok(!s.agent.calls.some((c) => c[0] === "send"));
+  const ok = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model, options: { maxFee: 100 } });
+  assert.equal(ok.data.state, "done");
+
+  const junk = await call(ctx, "upload_inline", { name: "x", type: "mesh", base64: Buffer.from("hello").toString("base64") });
+  assert.match(junk.text, /not a glTF model/);
+  const opt = await call(ctx, "upload_begin", { name: "x", type: "mesh", options: { maxSize: 512 } });
+  assert.match(opt.text, /Unknown option "maxSize" for a mesh/);
+  const b = await call(ctx, "upload_begin", { name: "x", type: "mesh" });
+  assert.match(b.data.how, /model\.glb/);
+  assert.match(b.data.fee, /quoted by the grid/);
+
+  // the grid's refusal comes back in its words
+  s.agent.caps.llsd = async () => ({ state: "error", error: { message: "Invalid request", errors: [{ message: "Mesh upload not allowed: payment info on file needed" }] } });
+  const no = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model, options: { maxFee: 100 } });
+  assert.match(no.text, /refused the mesh: Invalid request; Mesh upload not allowed/);
 });
 
 // ---------------------------------------------------------------------------

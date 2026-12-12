@@ -443,6 +443,7 @@ function renderTop() {
     : graphics.session
       ? `Move 3D graphics here from ${graphics.session.label} (only one account at a time)`
       : "Turn 3D graphics on for this account (only one account at a time)";
+  renderEnvPicker();
   $("search-btn").disabled = !on;
   $("fav-btn").disabled = !on;
   for (const b of document.querySelectorAll("#s-tools [data-panel]")) b.disabled = !on && b.dataset.panel !== "media";
@@ -451,6 +452,14 @@ function renderTop() {
   $("stand-btn").hidden = !(on && a.sitting);
   $("stop-fly-btn").hidden = !(on && a.flying && !a.sitting);
   $("stand-stop").hidden = $("stand-btn").hidden && $("stop-fly-btn").hidden;
+}
+
+// environment beside the 3D button, while this account has the 3D view
+function renderEnvPicker() {
+  const pick = $("view-env");
+  pick.hidden = !graphics.session || graphics.session !== focused();
+  // RLV's @setenv_daytime can hold another time than the saved setting: show what is drawn
+  if (!pick.hidden) pick.value = graphics.environment?.choice ?? settings.environment;
 }
 
 let minimap = null;
@@ -1418,6 +1427,7 @@ graphics.onChange = () => {
 };
 graphics.hooks = {
   saveSettings,
+  onEnvironment: () => renderEnvPicker(),
   setMouselook: (on, opts) => setMouselook(on, { ...opts, session: graphics.session }),
   onAudio: (audio) => {
     // sounds and parcel media belong to the account with the 3D view; parcel music to one account, 3D or not
@@ -2148,7 +2158,13 @@ $("settings-btn").onclick = () => {
   renderMcp();
   $("settings-dialog").showModal();
 };
-$("environment").innerHTML = ENVIRONMENT_CHOICES.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
+$("environment").innerHTML = $("view-env").innerHTML = ENVIRONMENT_CHOICES.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");
+$("view-env").onchange = () => {
+  settings.environment = $("view-env").value;
+  $("environment").value = settings.environment;
+  graphics.environment?.setChoice(settings.environment);
+  saveSettings();
+};
 $("bot-dd").oninput = () => {
   settings.botDrawDistance = Number($("bot-dd").value);
   $("bot-dd-val").textContent = settings.botDrawDistance;
@@ -2179,6 +2195,7 @@ const applyGfx = () => {
     mirrors: $("gfx-mirrors").checked,
   };
   graphics.applySettings();
+  renderEnvPicker();
   saveSettings();
 };
 for (const id of ["set-backend", "tex-size", "asset-detail", "gfx-shadows", "gfx-lights", "environment", "load-textures", "gfx-water", "gfx-ao", "gfx-ssr", "gfx-mirrors", "show-hover", "show-own"]) $(id).onchange = applyGfx;

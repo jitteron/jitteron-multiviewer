@@ -1,22 +1,30 @@
-// Texture uploads through the MCP interface (docs/mcp.md §6): an agent asks
-// for a URL (upload_begin), PUTs a picture's bytes to it, and the page turns
-// them into a Second Life texture: scaled to power-of-two sides, encoded as
-// JPEG 2000 and sent up through the NewFileAgentInventory capability, which
-// charges the account the grid's upload fee.
+// Uploads through the MCP interface (docs/mcp.md §5, §6): an agent asks for a
+// URL (upload_begin), PUTs a file's bytes to it, and the page turns them into
+// an asset sent up through the NewFileAgentInventory capability, which charges
+// the account the grid's upload fee.
+//   texture: a picture scaled to power-of-two sides and encoded as JPEG 2000
+//   mesh:    a glTF model encoded as a mesh asset (mesh.js); the grid quotes
+//            its fee first, and the upload stops when that is over maxFee
 //
 // The URL is the relay's or the desktop app's (/mcp/upload/<route>/<id>);
 // they pass the bytes here. Its id is random and good for one file within 30
 // minutes: the URL is its own permission. Uploads are
 // kept in the page while it is open.
-import { LLSD } from "../net/llsd.js";
+import { LLSD, parseAny } from "../net/llsd.js";
 import { uploadPrice } from "../session/upload-price.js";
 import { imageToTexture, MAX_SIDE } from "./j2k.js";
+import { gltfToMesh } from "./mesh.js";
 
 export const UPLOAD_TTL = 30 * 60; // seconds
 export const MAX_UPLOAD = 16 * 1024 * 1024;
 export const MAX_WAITING = 20;
 const PERM = { MOVE: 0x80000, MODIFY: 0x4000, COPY: 0x8000, TRANSFER: 0x2000 };
 const FOLDER_TEXTURE = 0;
+const FOLDER_OBJECT = 6;
+export const UPLOAD_TYPES = ["texture", "mesh"];
+export const DEFAULT_MAX_MESH_FEE = 50;
+const MATERIAL_WOOD = 3; // the physics material the desktop viewer gives uploads
+const PHYSICS_CONVEX_HULL = 2;
 
 export class UploadError extends Error {
   constructor(message, status = 400) {
@@ -25,10 +33,34 @@ export class UploadError extends Error {
   }
 }
 
-export function checkOptions(o = {}) {
+const OPTIONS = {
+  texture: ["maxSize", "lossless", "folder", "description"],
+  mesh: ["scale", "zUp", "lod", "maxFee", "quote", "folder", "description"],
+};
+
+export function checkOptions(o = {}, type = "texture") {
+  if (!UPLOAD_TYPES.includes(type)) throw new UploadError(`type is ${UPLOAD_TYPES.join(" or ")}.`);
   if (!o || typeof o !== "object" || Array.isArray(o)) throw new UploadError("options is an object.");
   const out = {};
-  for (const k of Object.keys(o)) if (!["maxSize", "lossless", "folder", "description"].includes(k)) throw new UploadError(`Unknown option "${k}": maxSize, lossless, folder, description.`);
+  for (const k of Object.keys(o)) if (!OPTIONS[type].includes(k)) throw new UploadError(`Unknown option "${k}" for a ${type}: ${OPTIONS[type].join(", ")}.`);
+  if (type === "mesh") {
+    if (o.scale !== undefined) {
+      const n = Number(o.scale);
+      if (!(n > 0 && n <= 1000)) throw new UploadError("options.scale is a number above 0 (the model's units times this are metres).");
+      out.scale = n;
+    }
+    if (o.zUp !== undefined) out.zUp = !!o.zUp;
+    if (o.lod !== undefined) {
+      if (!["auto", "same"].includes(o.lod)) throw new UploadError('options.lod is "auto" (simpler lower LODs) or "same" (the full model at every distance).');
+      out.lod = o.lod;
+    }
+    if (o.maxFee !== undefined) {
+      const n = Number(o.maxFee);
+      if (!(n >= 0)) throw new UploadError("options.maxFee is the most L$ the upload may cost.");
+      out.maxFee = n;
+    }
+    if (o.quote !== undefined) out.quote = !!o.quote;
+  }
   if (o.maxSize !== undefined) {
     const n = Number(o.maxSize);
     if (!(n >= 4 && n <= MAX_SIDE)) throw new UploadError(`options.maxSize is 4..${MAX_SIDE} (pixels on the longer side; a power of two).`);
@@ -44,10 +76,12 @@ export class Uploads {
   /**
    * @param base       () => the URL uploads are sent to, up to the id ("…/mcp/upload/<route>")
    * @param toTexture  picture bytes -> { bytes, width, height, original, alpha } (j2k.js; tests replace it)
+   * @param toMesh     glTF bytes -> { asset, scale, faces, lods } (mesh.js)
    */
-  constructor({ base, toTexture = imageToTexture } = {}) {
+  constructor({ base, toTexture = imageToTexture, toMesh = gltfToMesh } = {}) {
     this.base = base;
     this.toTexture = toTexture;
+    this.toMesh = toMesh;
     this.list_ = new Map(); // id -> upload
   }
 
@@ -63,22 +97,24 @@ export class Uploads {
     }
   }
 
-  async begin(session, name, options) {
+  async begin(session, name, options, type = "texture") {
     this.sweep();
-    const opts = checkOptions(options);
+    const opts = checkOptions(options, type);
     const waiting = [...this.list_.values()].filter((u) => u.state === "waiting").length;
     if (waiting >= MAX_WAITING) throw new UploadError(`There are ${MAX_WAITING} uploads waiting for their file already. Send those, or wait for them to lapse (30 minutes).`);
-    const nm = String(name || "").trim().slice(0, 63) || "Texture";
+    const nm = String(name || "").trim().slice(0, 63) || (type === "mesh" ? "Mesh" : "Texture");
     const id = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
-    const price = await this.price(session).catch(() => null);
-    const u = { id, session, name: nm, options: opts, state: "waiting", created: Date.now(), price };
+    // a mesh's fee depends on the model: the grid quotes it when the file arrives
+    const price = type === "texture" ? await this.price(session).catch(() => null) : null;
+    const u = { id, type, session, name: nm, options: opts, state: "waiting", created: Date.now(), price };
     this.list_.set(id, u);
-    return { id, name: nm, url: `${this.base()}/${id}`, expiresIn: UPLOAD_TTL, maxBytes: MAX_UPLOAD, price };
+    return { id, type, name: nm, url: `${this.base()}/${id}`, expiresIn: UPLOAD_TTL, maxBytes: MAX_UPLOAD, price };
   }
 
   view(u) {
     return {
       uploadId: u.id,
+      type: u.type,
       account: u.session.agent?.fullName || u.session.account.username,
       name: u.name,
       state: u.state,
@@ -124,6 +160,7 @@ export class Uploads {
     const s = u.session;
     const a = s.agent;
     if (!s.online || !a) throw new Error(`${s.account.username} is not logged in any more.`);
+    if (u.type === "mesh") return this.processMesh(u, data);
     const price = (await this.price(s).catch(() => null)) ?? u.price ?? 0;
     if (price > 0 && s.balance !== null && s.balance < price) throw new Error(`The upload costs L$${price} and ${a.fullName} has L$${s.balance}.`);
     const tex = await this.toTexture(data, { maxSize: u.options.maxSize || 1024, lossless: u.options.lossless });
@@ -156,8 +193,83 @@ export class Uploads {
     };
   }
 
-  /** The folder a texture goes in: options.folder (a path), else the Textures folder, else the top. */
-  async folderFor(inv, path) {
+  /**
+   * A glTF model as a mesh: encoded, its fee asked of the grid (the first
+   * request carries the whole model), then sent to the uploader URL it gives.
+   */
+  async processMesh(u, data) {
+    const s = u.session;
+    const a = s.agent;
+    const o = u.options;
+    const cap = a.region?.caps?.NewFileAgentInventory;
+    if (!cap) throw new Error("This region does not take uploads (no NewFileAgentInventory capability).");
+    const model = this.toMesh(data, { zUp: o.zUp, scale: o.scale ?? 1, lod: o.lod ?? "auto" });
+    const folder = await this.folderFor(a.inventory, o.folder, FOLDER_OBJECT);
+    const textures = await this.folderFor(a.inventory, null, FOLDER_TEXTURE);
+    const vec = (v) => v.map((x) => LLSD.real(x));
+    const resources = {
+      mesh_list: [model.asset],
+      texture_list: [],
+      instance_list: [{
+        mesh: 0,
+        mesh_name: u.name,
+        face_list: model.faces.map((f) => ({ diffuse_color: vec(f.color), fullbright: false })),
+        position: vec([0, 0, 0]),
+        rotation: vec([0, 0, 0, 1]),
+        scale: vec(model.scale),
+        material: MATERIAL_WOOD,
+        physics_shape_type: PHYSICS_CONVEX_HULL,
+      }],
+      metric: "MUT_Unspecified",
+    };
+    const quote = await a.caps.llsd(cap, {
+      folder_id: LLSD.uuid(folder),
+      texture_folder_id: LLSD.uuid(textures),
+      asset_type: "mesh",
+      inventory_type: "object",
+      name: u.name,
+      description: o.description || "Uploaded by an AI agent (Jitteron Multiviewer)",
+      everyone_mask: LLSD.int(0),
+      group_mask: LLSD.int(0),
+      next_owner_mask: LLSD.int(PERM.MOVE | PERM.COPY | PERM.TRANSFER),
+      asset_resources: resources,
+    });
+    if (quote?.state !== "upload" || !quote.uploader) throw new Error(`The grid refused the mesh: ${gridError(quote)}`);
+    const fee = Number(quote.upload_price) || 0;
+    const costs = {};
+    for (const [k, v] of Object.entries(quote.data || {})) if (typeof v === "number") costs[k] = +v.toFixed(3);
+    const weights = ["resource_cost", "model_streaming_cost", "physics_cost", "simulation_cost"].map((k) => costs[k]).filter((v) => v > 0);
+    const about = {
+      fee: `L$${fee}`,
+      ...(weights.length ? { landImpact: Math.max(1, Math.round(Math.max(...weights))) } : {}),
+      size: model.scale.map((v) => +v.toFixed(3)),
+      faces: model.faces,
+      triangles: model.lods,
+      ...(Object.keys(costs).length ? { costs } : {}),
+    };
+    if (o.quote) return { quote: true, ...about, next: "Nothing was uploaded or charged. Upload again without options.quote to make it." };
+    const maxFee = o.maxFee ?? DEFAULT_MAX_MESH_FEE;
+    if (fee > maxFee) throw new Error(`The upload costs L$${fee}, more than options.maxFee (L$${maxFee}). Nothing was charged. Ask the user, then upload again with a higher maxFee.`);
+    if (fee > 0 && s.balance !== null && s.balance < fee) throw new Error(`The upload costs L$${fee} and ${a.fullName} has L$${s.balance}.`);
+    s.system(`AI agent: uploading mesh "${u.name}" (${model.lods.high_lod} triangles, ${model.faces.length} face${model.faces.length === 1 ? "" : "s"}${fee ? `, L$${fee}` : ""})`);
+    const r = await a.caps.request(quote.uploader, { body: resources });
+    const res = (r?.bytes && parseAny(r.bytes)) || {};
+    if (!r?.ok || res.state !== "complete") throw new Error(`The mesh upload failed: ${gridError(res, r?.status)}`);
+    a.requestBalance?.();
+    const item = res.new_inventory_item ? String(res.new_inventory_item) : null;
+    if (item) a.inventory?.fetchItems?.([item]).catch(() => {});
+    return {
+      ...(res.new_asset ? { assetId: String(res.new_asset) } : {}),
+      ...(item ? { itemId: item } : {}),
+      ...about,
+      use: item
+        ? `Rez it with inventory_rez {"item": "${item}"}.${model.faces.some((f) => f.textured) ? " Its textures were not uploaded with it: upload them and put them on its faces with object_texture." : ""}`
+        : "It is in the account's Objects folder: inventory_list finds it.",
+    };
+  }
+
+  /** The folder an upload goes in: options.folder (a path), else the top-level folder of its type, else the top. */
+  async folderFor(inv, path, type = FOLDER_TEXTURE) {
     if (!inv?.root) throw new Error("The account's inventory is not loaded.");
     if (path) {
       let id = inv.root;
@@ -169,7 +281,18 @@ export class Uploads {
       }
       return id;
     }
-    for (const f of inv.folders.values()) if (!f.library && f.type === FOLDER_TEXTURE && f.parent === inv.root) return f.id;
+    for (const f of inv.folders.values()) if (!f.library && f.type === type && f.parent === inv.root) return f.id;
     return inv.root;
   }
+}
+
+/** The grid's reason in a refused upload's answer. */
+function gridError(res, status) {
+  const e = res?.error;
+  const parts = [];
+  if (typeof e === "string") parts.push(e);
+  else if (e?.message) parts.push(e.message);
+  for (const x of e?.errors || []) if (x?.message || x?.error) parts.push(String(x.message || x.error));
+  if (res?.message) parts.push(res.message);
+  return parts.length ? [...new Set(parts)].join("; ") : status ? `HTTP ${status}` : "no reason given";
 }

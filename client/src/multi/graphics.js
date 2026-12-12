@@ -37,7 +37,7 @@ export class GraphicsView {
     this.onChange = null; // () => void: attached / detached
     this.audio = null; // sounds and parcel media of the account with the view
     this.rlvView = null; // RLV's camera / vision rules on the view
-    // set by main.js: { saveSettings(), setMouselook(on, opts), onAudio(audio | null) }
+    // set by main.js: { saveSettings(), setMouselook(on, opts), onAudio(audio | null), onEnvironment() }
     this.hooks = {};
   }
 
@@ -124,7 +124,10 @@ export class GraphicsView {
       world,
       setMouselook: (on) => this.hooks.setMouselook?.(on, { force: true }),
       environment: () => this.environment,
-      setEnvironmentChoice: (c) => this.environment?.setChoice(c),
+      setEnvironmentChoice: (c) => {
+        this.environment?.setChoice(c);
+        this.hooks.onEnvironment?.();
+      },
     });
     world.onFrame = (dt) => {
       this.audio?.update();

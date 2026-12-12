@@ -4,7 +4,7 @@ The multiviewer has a [Model Context Protocol](https://modelcontextprotocol.io)
 server. An AI agent such as Claude connects to it and acts as the Second Life
 accounts logged in to the multiviewer: it looks round them, takes pictures
 with the 3D view, chats, sends IMs, teleports, answers dialogs and offers, and
-uploads textures and puts them on prims.
+uploads textures and meshes, and puts textures on prims.
 
 It uses the
 same protocol and transport, a token as a Bearer header, upload URLs that
@@ -20,7 +20,7 @@ tool returns.
 2. [Connecting an agent](#2-connecting-an-agent)
 3. [The tools](#3-the-tools)
 4. [Pictures](#4-pictures)
-5. [Textures](#5-textures)
+5. [Textures and meshes](#5-textures-and-meshes)
 6. [How it is built](#6-how-it-is-built)
 7. [Limits](#7-limits)
 8. [Security](#8-security)
@@ -132,7 +132,7 @@ Without a token, `GET /mcp` describes the service.
 | `object_content_add` | Put an item from the account's inventory into a prim (scripts start running). No-copy items are refused: they would leave the inventory. |
 | `object_script` | Write LSL source into a prim: a new script, or over one with `replace`. Compile errors come back. |
 | `object_content_remove` | Delete an item from a prim's contents. Marked destructive. |
-| `upload_begin`, `upload_status`, `upload_inline` | Texture uploads (§5). |
+| `upload_begin`, `upload_status`, `upload_inline` | Texture and mesh uploads (`type`, §5). |
 
 Every tool that acts takes `account`, a name or id from `viewer_info`. With
 one account with MCP on it can be left out.
@@ -160,7 +160,9 @@ The guide is also the resource `jitteron://guide`.
 - The frame is drawn at the size asked for (256–1600 pixels a side, default
   1024 × 768), whether or not the account is on screen.
 
-## 5. Textures
+## 5. Textures and meshes
+
+### Textures
 
 `upload_begin` returns a URL such as
 `http://127.0.0.1:8082/mcp/upload/<route>/<id>`. It takes one file by PUT or
@@ -183,6 +185,38 @@ The result has the texture's `assetId` (for `object_texture`) and the
 `itemId` of its copy in the inventory: in **Textures**, or in
 `options.folder` (a folder path). The next owner may copy and transfer it.
 
+### Meshes
+
+`upload_begin` or `upload_inline` with `type: "mesh"` takes a glTF 2.0
+model: a `.glb`, or a `.gltf` with its buffers embedded as data: URIs.
+
+1. The page reads the model ([`mcp/mesh.js`](../client/src/mcp/mesh.js)):
+   every mesh in the scene with its node transforms, triangles (lists,
+   strips and fans), normals (made when missing) and the first UV set. Draco
+   and meshopt compression are not read.
+2. It turns the model Z up (glTF is Y up; `options.zUp` skips this) and
+   multiplies its size by `options.scale`. A side may be at most 64 m.
+3. Each material becomes one face, with its base colour: at most 8 faces and
+   65535 vertices a face, as in Second Life. Textures in the model are not
+   uploaded.
+4. It writes the mesh asset as the desktop viewer does: the high LOD is the
+   model; the medium, low and lowest LODs are made by vertex clustering
+   (`options.lod: "same"` uses the full model for all four). The physics
+   shape is one convex hull, the bounding box.
+5. It sends the model to the `NewFileAgentInventory` capability, which
+   answers with the fee and the model's weights. With `options.quote` it
+   stops there and charges nothing. It also stops, uncharged, when the fee is
+   over `options.maxFee` (default L$50) or the balance. Otherwise it sends
+   the model to the uploader URL the grid gave.
+
+The result has the object's `itemId` in **Objects** (or `options.folder`),
+the fee, the estimated land impact, the size in metres, the faces and the
+triangles in each LOD. `inventory_rez` puts it in the world.
+
+Second Life takes meshes only from accounts allowed to upload them (payment
+information on file and the mesh upload terms accepted). The grid's reason
+comes back when it refuses.
+
 Uploads are kept in the page while it is open; `upload_status` lists them.
 
 ## 6. How it is built
@@ -204,6 +238,7 @@ the desktop app only carry requests to it and its answers back.
 | The tools | `client/src/mcp/tools.js` |
 | The guide for agents | `client/src/mcp/guide.js` |
 | Uploads | `client/src/mcp/uploads.js` |
+| glTF → mesh asset | `client/src/mcp/mesh.js` |
 | Pictures → JPEG 2000 | `client/src/mcp/j2k.js` |
 | The page's side: token, connection, answering | `client/src/mcp/bridge.js` |
 | The relay's side | `server/mcp.js` |
@@ -245,6 +280,7 @@ protocol, the tools and the relay.
 | Texture edits | 60 a minute |
 | Uploads | 16 MB a file; a URL lasts 30 minutes; 20 waiting at once |
 | Texture size | 4–2048 pixels a side, powers of two |
+| Meshes | 8 faces, 65535 vertices a face, 64 m a side; L$50 unless `options.maxFee` |
 | A request | 8 MB; an answer within 3 minutes |
 
 ## 8. Security
@@ -270,6 +306,8 @@ protocol, the tools and the relay.
 ## 9. Not included
 
 - Editing prim shapes (cuts, hollow, twist).
-- Uploading meshes, sounds, animations or other assets: textures only.
+- Uploading sounds, animations or other assets: textures and meshes only.
+- Rigged meshes (skin weights), a model's own textures, and physics shapes
+  other than the bounding box.
 - Giving items or L$, buying, paying, and changing account settings.
 - Walking: an agent moves an account by teleporting and sitting.

@@ -84,7 +84,7 @@ The multiviewer is a [Model Context Protocol](https://modelcontextprotocol.io) s
 
 - **See:** people and objects nearby, the details of any object, and pictures taken with the 3D view.
 - **Act:** chat, send IMs, teleport, sit and stand, touch objects, and answer dialogs and offers.
-- **Build:** create, move, link and texture prims, manage their contents, and write LSL scripts.
+- **Build:** create, move, link and texture prims, upload textures and meshes (glTF), manage their contents, and write LSL scripts.
 
 To connect Claude Code to the desktop app, copy the token from **Settings → AI agents** and run:
 
