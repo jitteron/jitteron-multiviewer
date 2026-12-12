@@ -179,7 +179,9 @@ jobs:
       - name: Give the installers fixed names
         run: |
           cd out
-          ren() { f=$(ls $1 2>/dev/null | head -n1); [ -n "$f" ] || { echo "::error::no $1"; exit 1; }; mv "$f" "$2"; }
+          find . -type f | sort
+          # the artifacts keep their bundle/<format>/ folders: search the whole tree
+          ren() { f=$(find . -type f -name "$1" | head -n1); [ -n "$f" ] || { echo "::error::no $1"; exit 1; }; mv "$f" "$2"; }
           ren '*-setup.exe'    Jitteron-Multiviewer-windows-x64-setup.exe
           ren '*-portable.exe' Jitteron-Multiviewer-windows-x64-portable.exe
           ren '*.dmg'          Jitteron-Multiviewer-macos-universal.dmg
@@ -194,7 +196,7 @@ jobs:
           name: Jitteron Multiviewer ${{ github.ref_name }}
           generate_release_notes: true
           fail_on_unmatched_files: true
-          files: out/*
+          files: out/Jitteron-Multiviewer-*
           body: |
             **Docker:** `docker run -p 8081:8080 -v jitteron-multiviewer-cache:/data ghcr.io/${{ github.repository }}:${{ steps.v.outputs.version }}`
 
