@@ -7,7 +7,7 @@ import { md5 } from "./md5.js";
 export const IS_TAURI = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 export const VIEWER_CHANNEL = "Jitteron Multiviewer";
-export const VIEWER_VERSION = "0.1.0.1";
+export const VIEWER_VERSION = "0.2.0.1";
 
 let httpPlugin = null;
 /** fetch() without browser CORS / mixed-content limits (Tauri HTTP plugin). */

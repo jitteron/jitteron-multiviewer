@@ -8,7 +8,7 @@ import { GRIDS, buildMethodCall, parseMethodResponse, loginToSimulator as login 
 export { GRIDS, buildMethodCall, parseMethodResponse };
 
 const VIEWER_CHANNEL = process.env.VIEWER_CHANNEL || "Jitteron Multiviewer";
-const VIEWER_VERSION = process.env.VIEWER_VERSION || "0.1.0.1";
+const VIEWER_VERSION = process.env.VIEWER_VERSION || "0.2.0.1";
 
 const md5 = (s) => crypto.createHash("md5").update(s, "utf8").digest("hex");
 
