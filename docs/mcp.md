@@ -46,12 +46,19 @@ nothing listens (desktop app) or nothing is registered with the relay
 - **New token**, which makes the old one stop working,
 - in the desktop app, the port it listens on (default 8082),
 - the last tool an agent used.
+- **Guide: VS Code with Claude (PDF)**, the setup guide; the desktop app saves it
+  to the Downloads folder.
 
 Every action that changes something writes a line in the account's nearby
 chat, such as *AI agent: teleporting to Ahern 128/128/30*, so the user can
 follow what an agent does.
 
 ## 2. Connecting an agent
+
+A step-by-step guide for VS Code with the Claude extension, with pictures, is
+[guides/vscode-claude.pdf](guides/vscode-claude.pdf) (also under
+**Settings → AI agents → Guide**; its source is `guides/vscode-claude.html`,
+printed with `npm run docs:pdf`).
 
 | Where the multiviewer runs | Address |
 | --- | --- |

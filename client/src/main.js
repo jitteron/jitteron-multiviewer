@@ -19,7 +19,8 @@ import { GraphicsView } from "./multi/graphics.js";
 import { SessionTools } from "./multi/tools.js";
 import { HeadlessMusic } from "./multi/music.js";
 import { McpService, DEFAULT_PORT as MCP_DEFAULT_PORT } from "./mcp/bridge.js";
-import { IS_TAURI, nativeFetch } from "./net/platform.js";
+import mcpGuidePdf from "../../docs/guides/vscode-claude.pdf?url"; // Settings → AI agents → Guide
+import { IS_TAURI, nativeFetch, saveFile } from "./net/platform.js";
 import { AiService } from "./ai/engine.js";
 import { AiChatWindow } from "./ai/ui.js";
 import { confirmBox, popupMenu } from "./ui/floater.js";
@@ -1509,6 +1510,17 @@ $("mcp-token-show").onclick = () => {
   const t = $("mcp-token");
   t.type = t.type === "password" ? "text" : "password";
   $("mcp-token-show").textContent = t.type === "password" ? "Show" : "Hide";
+};
+// The setup guide: a new tab in the browser; the app's WebView may not open
+// one, so there it goes to the Downloads folder like other saved files.
+$("mcp-guide").href = mcpGuidePdf;
+$("mcp-guide").onclick = (e) => {
+  if (!IS_TAURI) return;
+  e.preventDefault();
+  fetch(mcpGuidePdf)
+    .then((r) => (r.ok ? r.arrayBuffer() : Promise.reject(new Error(`HTTP ${r.status}`))))
+    .then((b) => saveFile("Jitteron Multiviewer - VS Code and Claude.pdf", new Uint8Array(b), "application/pdf"))
+    .then((where) => toast("AI agents", `The setup guide: ${where}.`, undefined, 6000), (err) => toast("AI agents", `Could not save the guide: ${err.message}`));
 };
 $("mcp-copy-token").onclick = () => copy(mcp.token, "The token");
 $("mcp-copy-cc").onclick = () => copy(mcp.describe().claudeCode, "The Claude Code command");

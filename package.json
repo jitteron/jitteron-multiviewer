@@ -12,6 +12,7 @@
     "build:app": "node server/fetch-template.js && vite build --mode tauri",
     "start": "node server/index.js",
     "test": "node --test test/*.test.js",
+    "docs:pdf": "node docs/guides/build-pdf.js",
     "tauri": "tauri",
     "app:dev": "tauri dev",
     "app:build": "tauri build",
