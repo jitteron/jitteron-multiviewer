@@ -16,6 +16,7 @@ import { PRIM_TYPES } from "../session/build.js";
 import { sameName } from "../multi/accounts.js";
 import { GUIDE, guideSection } from "./guide.js";
 import { UPLOAD_TYPES, DEFAULT_MAX_MESH_FEE } from "./uploads.js";
+import { HAND_POSES, MAX_PRIORITY, MAX_DURATION } from "./anim.js";
 
 export class ToolError extends Error {}
 const fail = (msg) => {
@@ -1283,27 +1284,29 @@ export const TOOLS = [
   // ---- uploads -----------------------------------------------------------------
   {
     name: "upload_begin",
-    title: "Get a URL to upload a texture or a mesh",
+    title: "Get a URL to upload a texture, a mesh or an animation",
     description: "Start an upload for an account: returns a URL (good for 30 minutes, one file). PUT the file's bytes to it (for example: curl -T sign.png \"<url>\"), up to 16 MB. The grid charges the account its upload fee. The reply, and upload_status, give the result.\n" +
       "type \"texture\" (default): a picture (PNG, JPEG, WebP, GIF or BMP), scaled to power-of-two sides (at most options.maxSize, default 1024, up to 2048) and encoded as JPEG 2000; the fee is fixed (viewer_info: usually L$10). options: maxSize, lossless (bigger, sharper), folder (an inventory folder path; default Textures), description.\n" +
-      `type "mesh": a glTF 2.0 model (.glb, or .gltf with embedded buffers; Y up, metres), at most 8 materials (one face each) and 65535 vertices a material, at most 64 m a side. It becomes an object in the inventory (Objects) to rez with inventory_rez. The grid prices it by its complexity: the upload stops, uncharged, when the fee is over options.maxFee (default L$${DEFAULT_MAX_MESH_FEE}); options.quote: true only asks the fee and land impact. options: scale (times the model's size), zUp (the model is Z up already), lod ("auto": simpler copies for distance, lower land impact; "same": the full model at every distance), maxFee, quote, folder, description. Physics is the bounding box; textures in the model are not uploaded.`,
+      `type "mesh": a glTF 2.0 model (.glb, or .gltf with embedded buffers; Y up, metres), at most 8 materials (one face each) and 65535 vertices a material, at most 64 m a side. It becomes an object in the inventory (Objects) to rez with inventory_rez. The grid prices it by its complexity: the upload stops, uncharged, when the fee is over options.maxFee (default L$${DEFAULT_MAX_MESH_FEE}); options.quote: true only asks the fee and land impact. options: scale (times the model's size), zUp (the model is Z up already), lod ("auto": simpler copies for distance, lower land impact; "same": the full model at every distance), maxFee, quote, folder, description. Physics is the bounding box; textures in the model are not uploaded.\n` +
+      `type "animation": a BVH motion file (.bvh) made into a Second Life animation, or a ready .anim file sent as it is (told apart by their contents); the fee is fixed, as for a texture. It goes in the inventory (Animations). BVH: the root joint is the hip; joints are skeleton bones (mPelvis, mChest, … Bento bones) or Poser names (hip, abdomen, chest, neck, head, lCollar, lShldr, lForeArm, lHand, lThigh, lShin, lFoot, r…); Y up, facing +Z, positions in inches; the first frame is the reference pose and is not played; joints that never move from it are left out; at most ${MAX_DURATION} seconds. options: priority (0..${MAX_PRIORITY}, default 3), loop, loopIn, loopOut (seconds), easeIn, easeOut (seconds, default 0.3), handPose (${HAND_POSES.join(", ")}), scale (metres per BVH unit, default 0.0254), reduce (false keeps every frame), folder, description. For an .anim the settings given replace its own; the rest are kept.`,
     inputSchema: obj({ account: S.account, name: { type: "string" }, type: { type: "string", enum: UPLOAD_TYPES }, options: { type: "object", additionalProperties: true } }, ["name"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);
       uploadAllowed(ctx);
       const type = a.type || "texture";
       const u = await ctx.uploads.begin(s, a.name, a.options || {}, type);
+      const file = { mesh: "model.glb", animation: "motion.bvh or animation.anim" }[type] || "picture";
       return {
         uploadId: u.id, type, account: accountName(s), name: u.name, url: u.url, method: "PUT", expiresInSeconds: u.expiresIn, maxBytes: u.maxBytes,
         fee: type === "mesh" ? `quoted by the grid when the model arrives; the upload stops above L$${a.options?.maxFee ?? DEFAULT_MAX_MESH_FEE} (options.maxFee)` : u.price === null ? "unknown" : `L$${u.price}`,
-        how: `curl -sS -T <${type === "mesh" ? "model.glb" : "picture"}> "${u.url}"   (any HTTP client: PUT or POST the raw bytes; no headers needed). The reply is JSON with the result; upload_status {"upload": "${u.id}"} gives it again.`,
+        how: `curl -sS -T <${file}> "${u.url}"   (any HTTP client: PUT or POST the raw bytes; no headers needed). The reply is JSON with the result; upload_status {"upload": "${u.id}"} gives it again.`,
       };
     },
   },
   {
     name: "upload_status",
     title: "What an upload became",
-    description: "The state of an upload (waiting, working, done, failed, lapsed) and its result: a texture's asset id, inventory item and size; a mesh's inventory item, fee, land impact, size and faces. Without `upload`: the recent uploads.",
+    description: "The state of an upload (waiting, working, done, failed, lapsed) and its result: a texture's asset id, inventory item and size; a mesh's inventory item, fee, land impact, size and faces; an animation's inventory item, length, joints and settings. Without `upload`: the recent uploads.",
     inputSchema: obj({ upload: { type: "string" } }),
     readOnly: true,
     run(a, ctx) {
@@ -1315,8 +1318,8 @@ export const TOOLS = [
   },
   {
     name: "upload_inline",
-    title: "Upload a texture or a mesh in the call",
-    description: "Upload without a URL, for agents that cannot make HTTP requests: the file as `base64` (up to about 3 MB of base64). `type` texture (default) or mesh. Same options, fee and result as upload_begin + PUT.",
+    title: "Upload a texture, a mesh or an animation in the call",
+    description: "Upload without a URL, for agents that cannot make HTTP requests: the file as `base64` (up to about 3 MB of base64). `type` texture (default), mesh or animation (BVH or .anim). Same options, fee and result as upload_begin + PUT.",
     inputSchema: obj({ account: S.account, name: { type: "string" }, type: { type: "string", enum: UPLOAD_TYPES }, base64: { type: "string" }, options: { type: "object", additionalProperties: true } }, ["name", "base64"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);

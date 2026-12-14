@@ -94,6 +94,39 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   information on file and the mesh upload terms accepted). The grid's reason
   comes back when it refuses.
 
+## Animations
+
+- \`upload_begin\` with \`type: "animation"\` takes a BVH motion file (.bvh)
+  or a ready Second Life animation (.anim); they are told apart by their
+  contents. PUT it to the URL; \`upload_inline\` takes it as base64. The fee
+  is the fixed upload fee, as for a texture. At most 60 seconds long.
+- BVH is read as the desktop viewer reads it: the root joint is the hip;
+  joints are skeleton bones (mPelvis, mTorso, mChest, mNeck, mHead,
+  mShoulderLeft, … and the Bento bones) or the Poser names (hip, abdomen,
+  chest, neck, head, lCollar, lShldr, lForeArm, lHand, lThigh, lShin, lFoot,
+  and r… for the right side). Other joints are left out (the result lists
+  them in \`left\`). Y is up and the figure faces +Z; positions are inches
+  (\`options.scale\`: metres per BVH unit). Only the hip's position is used.
+- The first frame is the reference pose and is not played: a pose needs two
+  frames (reference, then the pose). A joint that never moves away from the
+  first frame is left out (\`still\` in the result), so other animations keep
+  it. The hip's rotation and position are relative to the first frame.
+- options: \`priority\` 0..6 (default 3; higher wins over other animations),
+  \`loop\`, \`loopIn\` and \`loopOut\` (seconds), \`easeIn\` and \`easeOut\`
+  (seconds of blending, default 0.3), \`handPose\` (spread, relaxed, point,
+  fist, relaxed left, point left, fist left, relaxed right, point right, fist
+  right, salute right, typing, peace right, palm right), \`reduce: false\`
+  (keep every frame; by default frames a blend gives back are dropped),
+  \`folder\`, \`description\`. An .anim keeps its own settings unless these
+  are given.
+- The result has \`itemId\` in the account's Animations folder (or
+  \`options.folder\`), the length, the joints, the keys and the settings.
+- To play one, put it in a prim (\`object_content_add\`) with a script
+  (\`object_script\`) that asks the avatar's permission and starts it:
+  \`llRequestPermissions(avatar, PERMISSION_TRIGGER_ANIMATION)\`, then
+  \`llStartAnimation("name")\` in \`run_time_permissions\`, for example when
+  someone sits (\`changed\` with \`CHANGED_LINK\`, \`llAvatarOnSitTarget\`).
+
 ## Chat
 
 - \`chat_read\` lists the conversations (nearby chat is \`local\`, IMs and
@@ -145,7 +178,7 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 ## Not included
 
 - Editing prim shapes (cuts, hollow, twist).
-- Uploading sounds or animations: textures and meshes only.
+- Uploading sounds: textures, meshes and animations only.
 - Giving items or L$, buying, and anything with the account's password.
 `;
 

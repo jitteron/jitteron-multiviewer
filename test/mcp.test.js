@@ -25,6 +25,7 @@ const { attachMcp, routeOf } = await import("../server/mcp.js");
 const { JpxImage } = require("jpeg2000");
 const { toXML } = await import("../client/src/net/llsd.js");
 const { glb, box } = await import("./glb.js");
+const { parseAnim } = await import("../client/src/avatar/formats.js");
 
 // the encoder in Node: the .wasm from the package, no fetch
 const nodeOpenjpeg = () => {
@@ -245,7 +246,7 @@ function account(fields, agent) {
 }
 
 function context(list, extra = {}) {
-  const uploads = new Uploads({ base: () => "http://127.0.0.1:8082/mcp/upload/r", toTexture: extra.toTexture });
+  const uploads = new Uploads({ base: () => "http://127.0.0.1:8082/mcp/upload/r", toTexture: extra.toTexture, skeleton: extra.skeleton });
   return {
     viewer: {
       sessions: () => list,
@@ -754,6 +755,96 @@ test("mesh uploads: quote charges nothing, a fee over maxFee stops it, bad model
   s.agent.caps.llsd = async () => ({ state: "error", error: { message: "Invalid request", errors: [{ message: "Mesh upload not allowed: payment info on file needed" }] } });
   const no = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model, options: { maxFee: 100 } });
   assert.match(no.text, /refused the mesh: Invalid request; Mesh upload not allowed/);
+});
+
+// animations: a BVH made into an .anim, or an .anim sent as it is, at the fixed fee into Animations
+function animAgent() {
+  const a = uploadAgent();
+  a.inventory.folders.set("anims", { id: "anims", parent: "root", name: "Animations", type: 20 });
+  return a;
+}
+const WAVE_BVH = `HIERARCHY
+ROOT hip
+{
+  OFFSET 0 0 0
+  CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation
+  JOINT rShldr
+  {
+    OFFSET -5 20 0
+    CHANNELS 3 Zrotation Xrotation Yrotation
+    End Site { OFFSET -10 0 0 }
+  }
+}
+MOTION
+Frames: 4
+Frame Time: 0.5
+0 40 0 0 0 0 0 0 0
+0 40 0 0 0 0 80 0 0
+0 40 0 0 0 0 60 0 0
+0 40 0 0 0 0 80 0 0
+`;
+
+test("upload_inline type animation: a BVH becomes an .anim, sent at the fixed fee into Animations", async () => {
+  const s = account({ mcp: true }, animAgent());
+  const ctx = context([s], { skeleton: () => null });
+  const r = await call(ctx, "upload_inline", { name: "Wave", type: "animation", base64: Buffer.from(WAVE_BVH).toString("base64"), options: { loop: true, priority: 4, handPose: "relaxed right" } });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.type, "animation");
+  const res = r.data.result;
+  assert.equal(res.itemId, "ffffffff-0000-0000-0000-000000000007");
+  assert.equal(res.format, "bvh");
+  assert.deepEqual(res.joints, ["mShoulderRight"]);
+  assert.equal(res.duration, 1);
+  assert.equal(res.priority, 4);
+  assert.equal(res.loop, true);
+  assert.equal(res.handPose, "relaxed right");
+  assert.equal(res.fee, "L$10");
+  assert.match(res.use, /object_content_add \{"item": "ffffffff-0000-0000-0000-000000000007"\}/);
+  assert.match(res.use, /llStartAnimation\("Wave"\)/);
+
+  const [, cap, body, bytes] = s.agent.calls.find((c) => c[0] === "upload");
+  assert.equal(cap, "NewFileAgentInventory");
+  assert.equal(body.asset_type, "animatn");
+  assert.equal(body.inventory_type, "animation");
+  assert.equal(body.folder_id.v, "anims");
+  assert.equal(body.expected_upload_cost.v, 10);
+  const anim = parseAnim(bytes);
+  assert.equal(anim.priority, 4);
+  assert.equal(anim.handPose, 7);
+  assert.deepEqual(anim.joints.map((j) => j.name), ["mShoulderRight"]);
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: uploading animation "Wave" \(BVH, 1 s, 1 joint, L\$10\)/);
+
+  // the .anim the BVH became goes up again as it is
+  const again = await call(ctx, "upload_inline", { name: "Wave 2", type: "animation", base64: Buffer.from(bytes).toString("base64") });
+  assert.equal(again.data.result.format, "anim");
+  const sent = s.agent.calls.filter((c) => c[0] === "upload").at(-1)[3];
+  assert.deepEqual([...sent], [...bytes]);
+});
+
+test("animation uploads: bad files, options and balances are refused before anything is charged", async () => {
+  const s = account({ mcp: true }, animAgent());
+  const ctx = context([s], { skeleton: () => null });
+  const b64 = (t) => Buffer.from(t).toString("base64");
+  const junk = await call(ctx, "upload_inline", { name: "x", type: "animation", base64: b64("hello there") });
+  assert.match(junk.text, /not an \.anim file/);
+  const hips = await call(ctx, "upload_inline", { name: "x", type: "animation", base64: b64(WAVE_BVH.replace("ROOT hip", "ROOT Hips")) });
+  assert.match(hips.text, /root joint is "Hips"/);
+  const pose = await call(ctx, "upload_begin", { name: "x", type: "animation", options: { handPose: "jazz hands" } });
+  assert.match(pose.text, /options\.handPose is one of: spread, relaxed/);
+  const pri = await call(ctx, "upload_begin", { name: "x", type: "animation", options: { priority: 7 } });
+  assert.match(pri.text, /options\.priority is a whole number 0\.\.6/);
+  const mesh = await call(ctx, "upload_begin", { name: "x", type: "animation", options: { maxFee: 5 } });
+  assert.match(mesh.text, /Unknown option "maxFee" for an animation/);
+  assert.ok(!s.agent.calls.some((c) => c[0] === "upload"));
+
+  const b = await call(ctx, "upload_begin", { name: "Dance", type: "animation" });
+  assert.equal(b.data.fee, "L$10");
+  assert.match(b.data.how, /motion\.bvh or animation\.anim/);
+  s.balance = 3;
+  const v = await ctx.uploads.receive(b.data.uploadId, new TextEncoder().encode(WAVE_BVH));
+  assert.equal(v.state, "failed");
+  assert.match(v.error, /costs L\$10 and Bot One has L\$3/);
+  assert.ok(!s.agent.calls.some((c) => c[0] === "upload"));
 });
 
 // ---------------------------------------------------------------------------

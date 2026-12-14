@@ -5,6 +5,7 @@
 //   texture: a picture scaled to power-of-two sides and encoded as JPEG 2000
 //   mesh:    a glTF model encoded as a mesh asset (mesh.js); the grid quotes
 //            its fee first, and the upload stops when that is over maxFee
+//   animation: a BVH file made into an .anim, or an .anim checked (anim.js)
 //
 // The URL is the relay's or the desktop app's (/mcp/upload/<route>/<id>);
 // they pass the bytes here. Its id is random and good for one file within 30
@@ -14,6 +15,8 @@ import { LLSD, parseAny } from "../net/llsd.js";
 import { uploadPrice } from "../session/upload-price.js";
 import { imageToTexture, MAX_SIDE } from "./j2k.js";
 import { gltfToMesh } from "./mesh.js";
+import { toAnimation, HAND_POSES, MAX_PRIORITY, MAX_DURATION } from "./anim.js";
+import { parseSkeleton } from "../avatar/formats.js";
 
 export const UPLOAD_TTL = 30 * 60; // seconds
 export const MAX_UPLOAD = 16 * 1024 * 1024;
@@ -21,7 +24,10 @@ export const MAX_WAITING = 20;
 const PERM = { MOVE: 0x80000, MODIFY: 0x4000, COPY: 0x8000, TRANSFER: 0x2000 };
 const FOLDER_TEXTURE = 0;
 const FOLDER_OBJECT = 6;
-export const UPLOAD_TYPES = ["texture", "mesh"];
+const FOLDER_ANIMATION = 20;
+export const UPLOAD_TYPES = ["texture", "mesh", "animation"];
+/** Types with the grid's fixed upload fee, known before the file arrives. */
+const FIXED_FEE = new Set(["texture", "animation"]);
 export const DEFAULT_MAX_MESH_FEE = 50;
 const MATERIAL_WOOD = 3; // the physics material the desktop viewer gives uploads
 const PHYSICS_CONVEX_HULL = 2;
@@ -36,13 +42,48 @@ export class UploadError extends Error {
 const OPTIONS = {
   texture: ["maxSize", "lossless", "folder", "description"],
   mesh: ["scale", "zUp", "lod", "maxFee", "quote", "folder", "description"],
+  animation: ["priority", "loop", "loopIn", "loopOut", "easeIn", "easeOut", "handPose", "scale", "reduce", "folder", "description"],
 };
+
+function animationOptions(o, out) {
+  const n = (k, lo, hi, what) => {
+    if (o[k] === undefined) return;
+    const v = Number(o[k]);
+    if (!(Number.isFinite(v) && v >= lo && v <= hi)) throw new UploadError(`options.${k} is ${what}.`);
+    out[k] = v;
+  };
+  if (o.priority !== undefined) {
+    const v = Number(o.priority);
+    if (!(Number.isInteger(v) && v >= 0 && v <= MAX_PRIORITY)) throw new UploadError(`options.priority is a whole number 0..${MAX_PRIORITY} (higher wins over other animations; 4 is the most the desktop viewer's uploader allows).`);
+    out.priority = v;
+  }
+  if (o.loop !== undefined) out.loop = !!o.loop;
+  n("loopIn", 0, MAX_DURATION, "the second the loop starts at (0 or more)");
+  n("loopOut", 0, MAX_DURATION, "the second the loop ends at");
+  n("easeIn", 0, MAX_DURATION, "seconds of blending in (0 or more)");
+  n("easeOut", 0, MAX_DURATION, "seconds of blending out (0 or more)");
+  if (o.handPose !== undefined) {
+    const raw = o.handPose;
+    const i = typeof raw === "number" ? raw : HAND_POSES.indexOf(String(raw).toLowerCase().replace(/[_-]+/g, " ").trim());
+    if (!(Number.isInteger(i) && i >= 0 && i < HAND_POSES.length)) throw new UploadError(`options.handPose is one of: ${HAND_POSES.join(", ")} (or its number 0..${HAND_POSES.length - 1}).`);
+    out.handPose = i;
+  }
+  if (o.reduce !== undefined) out.reduce = !!o.reduce;
+}
 
 export function checkOptions(o = {}, type = "texture") {
   if (!UPLOAD_TYPES.includes(type)) throw new UploadError(`type is ${UPLOAD_TYPES.join(" or ")}.`);
   if (!o || typeof o !== "object" || Array.isArray(o)) throw new UploadError("options is an object.");
   const out = {};
-  for (const k of Object.keys(o)) if (!OPTIONS[type].includes(k)) throw new UploadError(`Unknown option "${k}" for a ${type}: ${OPTIONS[type].join(", ")}.`);
+  for (const k of Object.keys(o)) if (!OPTIONS[type].includes(k)) throw new UploadError(`Unknown option "${k}" for ${type === "animation" ? "an" : "a"} ${type}: ${OPTIONS[type].join(", ")}.`);
+  if (type === "animation") {
+    animationOptions(o, out);
+    if (o.scale !== undefined) {
+      const n = Number(o.scale);
+      if (!(n > 0 && n <= 100)) throw new UploadError("options.scale is the metres in one BVH unit (above 0; BVH is read as inches, 0.0254).");
+      out.scale = n;
+    }
+  }
   if (type === "mesh") {
     if (o.scale !== undefined) {
       const n = Number(o.scale);
@@ -77,11 +118,13 @@ export class Uploads {
    * @param base       () => the URL uploads are sent to, up to the id ("…/mcp/upload/<route>")
    * @param toTexture  picture bytes -> { bytes, width, height, original, alpha } (j2k.js; tests replace it)
    * @param toMesh     glTF bytes -> { asset, scale, faces, lods } (mesh.js)
+   * @param skeleton   () => the avatar skeleton ({ bones, aliases }) or null: the joints an animation may name
    */
-  constructor({ base, toTexture = imageToTexture, toMesh = gltfToMesh } = {}) {
+  constructor({ base, toTexture = imageToTexture, toMesh = gltfToMesh, skeleton = loadSkeleton } = {}) {
     this.base = base;
     this.toTexture = toTexture;
     this.toMesh = toMesh;
+    this.skeleton = skeleton;
     this.list_ = new Map(); // id -> upload
   }
 
@@ -102,10 +145,10 @@ export class Uploads {
     const opts = checkOptions(options, type);
     const waiting = [...this.list_.values()].filter((u) => u.state === "waiting").length;
     if (waiting >= MAX_WAITING) throw new UploadError(`There are ${MAX_WAITING} uploads waiting for their file already. Send those, or wait for them to lapse (30 minutes).`);
-    const nm = String(name || "").trim().slice(0, 63) || (type === "mesh" ? "Mesh" : "Texture");
+    const nm = String(name || "").trim().slice(0, 63) || { mesh: "Mesh", animation: "Animation" }[type] || "Texture";
     const id = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     // a mesh's fee depends on the model: the grid quotes it when the file arrives
-    const price = type === "texture" ? await this.price(session).catch(() => null) : null;
+    const price = FIXED_FEE.has(type) ? await this.price(session).catch(() => null) : null;
     const u = { id, type, session, name: nm, options: opts, state: "waiting", created: Date.now(), price };
     this.list_.set(id, u);
     return { id, type, name: nm, url: `${this.base()}/${id}`, expiresIn: UPLOAD_TTL, maxBytes: MAX_UPLOAD, price };
@@ -162,6 +205,7 @@ export class Uploads {
     if (!s.online || !a) throw new Error(`${s.account.username} is not logged in any more.`);
     if (u.type === "mesh") return this.processMesh(u, data);
     const price = (await this.price(s).catch(() => null)) ?? u.price ?? 0;
+    if (u.type === "animation") return this.processAnimation(u, data, price);
     if (price > 0 && s.balance !== null && s.balance < price) throw new Error(`The upload costs L$${price} and ${a.fullName} has L$${s.balance}.`);
     const tex = await this.toTexture(data, { maxSize: u.options.maxSize || 1024, lossless: u.options.lossless });
     const folder = await this.folderFor(a.inventory, u.options.folder);
@@ -268,6 +312,46 @@ export class Uploads {
     };
   }
 
+  /**
+   * A BVH file made into an .anim, or an .anim checked (and its settings
+   * changed when options give them), then sent like a texture: the grid's
+   * fixed upload fee, into Animations.
+   */
+  async processAnimation(u, data, price) {
+    const s = u.session;
+    const a = s.agent;
+    const skeleton = await Promise.resolve(this.skeleton?.()).catch(() => null);
+    const anim = toAnimation(data, u.options, skeleton);
+    if (price > 0 && s.balance !== null && s.balance < price) throw new Error(`The upload costs L$${price} and ${a.fullName} has L$${s.balance}.`);
+    const folder = await this.folderFor(a.inventory, u.options.folder, FOLDER_ANIMATION);
+    const joints = anim.joints.length;
+    s.system(`AI agent: uploading animation "${u.name}" (${anim.format === "bvh" ? "BVH, " : ""}${anim.duration} s, ${joints} joint${joints === 1 ? "" : "s"}${price ? `, L$${price}` : ""})`);
+    const res = await a.transfers.upload("NewFileAgentInventory", {
+      folder_id: LLSD.uuid(folder),
+      asset_type: "animatn",
+      inventory_type: "animation",
+      name: u.name,
+      description: u.options.description || "Uploaded by an AI agent (Jitteron Multiviewer)",
+      everyone_mask: LLSD.int(0),
+      group_mask: LLSD.int(0),
+      next_owner_mask: LLSD.int(PERM.MOVE | PERM.COPY | PERM.TRANSFER),
+      expected_upload_cost: LLSD.int(price || 0),
+    }, anim.anim);
+    if (!res.new_asset) throw new Error("The grid did not return the new animation's id.");
+    a.requestBalance?.();
+    const item = res.new_inventory_item ? String(res.new_inventory_item) : null;
+    if (item) a.inventory?.fetchItems?.([item]).catch(() => {});
+    const { anim: bytes, ...about } = anim;
+    return {
+      assetId: String(res.new_asset),
+      ...(item ? { itemId: item } : {}),
+      ...about,
+      animBytes: bytes.length,
+      ...(price ? { fee: `L$${price}` } : {}),
+      use: `It is in the account's Animations folder. To play it, put it in a prim with object_content_add${item ? ` {"item": "${item}"}` : ""} and a script (object_script) that asks permission and starts it: llRequestPermissions(avatar, PERMISSION_TRIGGER_ANIMATION), then llStartAnimation("${u.name}") — for example when someone sits on the prim.`,
+    };
+  }
+
   /** The folder an upload goes in: options.folder (a path), else the top-level folder of its type, else the top. */
   async folderFor(inv, path, type = FOLDER_TEXTURE) {
     if (!inv?.root) throw new Error("The account's inventory is not loaded.");
@@ -284,6 +368,21 @@ export class Uploads {
     for (const f of inv.folders.values()) if (!f.library && f.type === type && f.parent === inv.root) return f.id;
     return inv.root;
   }
+}
+
+/** The avatar skeleton the page serves (as the avatar renderer loads it), read once; null where there is none. */
+let skeletonPromise = null;
+function loadSkeleton() {
+  if (typeof location === "undefined" || typeof fetch !== "function") return null;
+  skeletonPromise ??= fetch("/character/avatar_skeleton.xml")
+    .then((r) => (r.ok ? r.text() : null))
+    .then((xml) => (xml ? parseSkeleton(xml) : null))
+    .catch(() => null)
+    .then((sk) => {
+      if (!sk) skeletonPromise = null; // try again next time
+      return sk;
+    });
+  return skeletonPromise;
 }
 
 /** The grid's reason in a refused upload's answer. */

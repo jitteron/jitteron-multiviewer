@@ -4,7 +4,7 @@ The multiviewer has a [Model Context Protocol](https://modelcontextprotocol.io)
 server. An AI agent such as Claude connects to it and acts as the Second Life
 accounts logged in to the multiviewer: it looks round them, takes pictures
 with the 3D view, chats, sends IMs, teleports, answers dialogs and offers, and
-uploads textures and meshes, and puts textures on prims.
+uploads textures, meshes and animations, and puts textures on prims.
 
 It uses the
 same protocol and transport, a token as a Bearer header, upload URLs that
@@ -20,7 +20,7 @@ tool returns.
 2. [Connecting an agent](#2-connecting-an-agent)
 3. [The tools](#3-the-tools)
 4. [Pictures](#4-pictures)
-5. [Textures and meshes](#5-textures-and-meshes)
+5. [Textures, meshes and animations](#5-textures-meshes-and-animations)
 6. [How it is built](#6-how-it-is-built)
 7. [Limits](#7-limits)
 8. [Security](#8-security)
@@ -132,7 +132,7 @@ Without a token, `GET /mcp` describes the service.
 | `object_content_add` | Put an item from the account's inventory into a prim (scripts start running). No-copy items are refused: they would leave the inventory. |
 | `object_script` | Write LSL source into a prim: a new script, or over one with `replace`. Compile errors come back. |
 | `object_content_remove` | Delete an item from a prim's contents. Marked destructive. |
-| `upload_begin`, `upload_status`, `upload_inline` | Texture and mesh uploads (`type`, §5). |
+| `upload_begin`, `upload_status`, `upload_inline` | Texture, mesh and animation uploads (`type`, §5). |
 
 Every tool that acts takes `account`, a name or id from `viewer_info`. With
 one account with MCP on it can be left out.
@@ -160,7 +160,7 @@ The guide is also the resource `jitteron://guide`.
 - The frame is drawn at the size asked for (256–1600 pixels a side, default
   1024 × 768), whether or not the account is on screen.
 
-## 5. Textures and meshes
+## 5. Textures, meshes and animations
 
 ### Textures
 
@@ -217,6 +217,51 @@ Second Life takes meshes only from accounts allowed to upload them (payment
 information on file and the mesh upload terms accepted). The grid's reason
 comes back when it refuses.
 
+### Animations
+
+`upload_begin` or `upload_inline` with `type: "animation"` takes a BVH
+motion file or a ready Second Life animation (`.anim`), told apart by their
+contents ([`mcp/anim.js`](../client/src/mcp/anim.js)). Both go to the
+`NewFileAgentInventory` capability at the fixed upload fee, as a texture
+does, and land in **Animations** (or `options.folder`).
+
+A BVH file is made into an `.anim` as the desktop viewer's importer does it:
+
+1. The root joint must be the hip. Joints are the avatar skeleton's bones
+   (`mPelvis`, `mChest`, … and the Bento bones) or their aliases in
+   `avatar_skeleton.xml`, which include the Poser names (`hip`, `abdomen`,
+   `chest`, `neck`, `head`, `lCollar`, `lShldr`, `lForeArm`, `lHand`,
+   `lThigh`, `lShin`, `lFoot` and the right side). Other joints are left out
+   and listed in the result.
+2. BVH is Y up and faces +Z; Second Life is Z up and faces +X, so each
+   rotation is turned (x, y, z) → (z, x, y). A joint's rotation channels are
+   applied in the order the file lists them.
+3. The first frame is the reference pose and is not played; the animation
+   runs from the second frame, so its length is (frames − 2) × frame time. A
+   joint that never moves away from the first frame is left out, so other
+   animations keep it. The hip's rotation and position are relative to the
+   first frame.
+4. Positions are in inches (`options.scale` gives metres per BVH unit), and
+   only the hip's are used, within 5 m of where it starts.
+5. Frames that a straight blend between their neighbours gives back are
+   dropped (`options.reduce: false` keeps them all). At most 60 seconds.
+
+An `.anim` file is read through and checked (version 1.0, priority 0–6, at
+most 60 seconds, loop points within it, known joints) and sent as it is.
+
+Options for both: `priority` (0–6, default 3; a joint's priority decides
+which animation moves it), `loop`, `loopIn` and `loopOut` (seconds),
+`easeIn` and `easeOut` (seconds, default 0.3), `handPose` (spread, relaxed,
+point, fist, relaxed left, point left, fist left, relaxed right, point
+right, fist right, salute right, typing, peace right, palm right). An `.anim`
+keeps its own settings unless they are given; a new priority is every
+joint's.
+
+The result has the `itemId`, the length, the joints animated, those left
+out (`left`) and those that never move (`still`), the number of keys and the
+settings. A script in a prim plays it on an avatar that grants
+`PERMISSION_TRIGGER_ANIMATION`.
+
 Uploads are kept in the page while it is open; `upload_status` lists them.
 
 ## 6. How it is built
@@ -239,6 +284,7 @@ the desktop app only carry requests to it and its answers back.
 | The guide for agents | `client/src/mcp/guide.js` |
 | Uploads | `client/src/mcp/uploads.js` |
 | glTF → mesh asset | `client/src/mcp/mesh.js` |
+| BVH → animation, `.anim` checks | `client/src/mcp/anim.js` |
 | Pictures → JPEG 2000 | `client/src/mcp/j2k.js` |
 | The page's side: token, connection, answering | `client/src/mcp/bridge.js` |
 | The relay's side | `server/mcp.js` |
@@ -281,6 +327,7 @@ protocol, the tools and the relay.
 | Uploads | 16 MB a file; a URL lasts 30 minutes; 20 waiting at once |
 | Texture size | 4–2048 pixels a side, powers of two |
 | Meshes | 8 faces, 65535 vertices a face, 64 m a side; L$50 unless `options.maxFee` |
+| Animations | 60 seconds; priority 0–6; the hip within 5 m |
 | A request | 8 MB; an answer within 3 minutes |
 
 ## 8. Security
@@ -306,7 +353,8 @@ protocol, the tools and the relay.
 ## 9. Not included
 
 - Editing prim shapes (cuts, hollow, twist).
-- Uploading sounds, animations or other assets: textures and meshes only.
+- Uploading sounds or other assets: textures, meshes and animations only.
+- Playing an animation on an account's own avatar: a script in a prim plays it.
 - Rigged meshes (skin weights), a model's own textures, and physics shapes
   other than the bounding box.
 - Giving items or L$, buying, paying, and changing account settings.
