@@ -13,6 +13,8 @@ ARG BUILD_CA_PEM=""
 RUN if [ -n "$BUILD_CA_PEM" ]; then printf '%s\n' "$BUILD_CA_PEM" > /tmp/build-ca.crt; export NODE_EXTRA_CA_CERTS=/tmp/build-ca.crt; fi; npm ci || npm install
 COPY vite.config.js ./
 COPY client ./client
+# the setup guide the client links to (Settings → AI agents)
+COPY docs/guides/vscode-claude.pdf ./docs/guides/vscode-claude.pdf
 COPY server ./server
 RUN npm run build
 # Protocol template and system avatar files (skeleton, base meshes, attachment
