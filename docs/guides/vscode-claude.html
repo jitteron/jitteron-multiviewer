@@ -1,0 +1,182 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Jitteron Multiviewer: VS Code with Claude as your AI agent</title>
+<!-- The source of vscode-claude.pdf (npm run docs:pdf), linked from Settings → AI agents. -->
+<style>
+  @page { size: A4; margin: 18mm 17mm 18mm 17mm; }
+  :root { --ink: #1b2230; --muted: #5b6577; --line: #d9dee7; --accent: #2f6fd6; --soft: #f3f6fb; --warn: #fff6e5; --warn-line: #f0c36d; }
+  * { box-sizing: border-box; }
+  html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { font: 10.2pt/1.48 "Segoe UI", "Helvetica Neue", Arial, sans-serif; color: var(--ink); margin: 0; }
+  h1 { font-size: 22pt; line-height: 1.15; margin: 0 0 4pt; letter-spacing: -0.01em; }
+  h2 { font-size: 13.5pt; margin: 18pt 0 6pt; padding-top: 2pt; break-after: avoid; }
+  h2 .n { display: inline-block; min-width: 18pt; height: 18pt; line-height: 18pt; border-radius: 9pt; background: var(--accent); color: #fff; text-align: center; font-size: 10pt; margin-right: 6pt; vertical-align: 2pt; }
+  h3 { font-size: 11pt; margin: 12pt 0 4pt; break-after: avoid; }
+  p { margin: 0 0 7pt; }
+  ul, ol { margin: 0 0 8pt; padding-left: 16pt; }
+  li { margin-bottom: 3pt; }
+  b, strong { font-weight: 600; }
+  code, .mono { font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 9pt; }
+  code { background: var(--soft); border: 1px solid var(--line); border-radius: 3px; padding: 0 3px; }
+  pre { font-family: Consolas, "SF Mono", Menlo, monospace; font-size: 8.6pt; line-height: 1.45; background: #10151f; color: #e6ebf3; border-radius: 6px; padding: 8pt 10pt; margin: 4pt 0 9pt; white-space: pre-wrap; word-break: break-all; break-inside: avoid; }
+  pre .c { color: #8a96ab; }
+  .lede { font-size: 11.5pt; color: var(--muted); margin-bottom: 10pt; }
+  .meta { color: var(--muted); font-size: 9pt; border-bottom: 2px solid var(--accent); padding-bottom: 8pt; margin-bottom: 12pt; }
+  .box { border: 1px solid var(--line); background: var(--soft); border-radius: 6px; padding: 8pt 10pt; margin: 6pt 0 10pt; break-inside: avoid; }
+  .box.warn { background: var(--warn); border-color: var(--warn-line); }
+  .box > :last-child { margin-bottom: 0; }
+  .box h3 { margin-top: 0; }
+  figure { margin: 6pt 0 10pt; break-inside: avoid; text-align: center; }
+  figure img { width: 100%; border-radius: 6px; border: 1px solid var(--line); }
+  figcaption { font-size: 8.8pt; color: var(--muted); margin-top: 3pt; }
+  table { width: 100%; border-collapse: collapse; margin: 4pt 0 10pt; font-size: 9.6pt; break-inside: avoid; }
+  p:has(+ table), p:has(+ pre) { break-after: avoid; }
+  th, td { text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); padding: 4pt 6pt; }
+  th { background: var(--soft); font-weight: 600; }
+  td:first-child { white-space: nowrap; }
+  .key { display: inline-block; border: 1px solid #b9c1ce; border-bottom-width: 2px; border-radius: 3px; padding: 0 4px; font-size: 8.8pt; background: #fff; }
+  .ui { font-weight: 600; }
+  .two { display: flex; gap: 10pt; }
+  .two > * { flex: 1; }
+  .page-break { break-before: page; }
+  .foot { margin-top: 10pt; padding-top: 6pt; border-top: 1px solid var(--line); color: var(--muted); font-size: 8.8pt; }
+</style>
+</head>
+<body>
+
+<h1>VS Code with Claude as your AI agent</h1>
+<p class="lede">Set up Visual Studio Code with the Claude Code extension and connect it to the Jitteron Multiviewer, so Claude can act as your Second Life accounts: look around, chat, teleport, build, script and upload.</p>
+<p class="meta">Jitteron Multiviewer · setup guide · about 10 minutes</p>
+
+<div class="box">
+  <h3>What you need</h3>
+  <ul>
+    <li><b>The Jitteron Multiviewer</b>, the desktop app or the browser version, with at least one Second Life account logged in.</li>
+    <li><b>Visual Studio Code</b> 1.94 or newer (free, <span class="mono">code.visualstudio.com</span>). Cursor and other editors built on VS Code take the same extension.</li>
+    <li><b>A Claude account</b> that includes Claude Code: a Pro, Max, Ultra, Team or Enterprise plan, or an Anthropic Console account with API credit. The free plan does not include it.</li>
+  </ul>
+</div>
+
+<p>How it fits together: the multiviewer runs a small <b>MCP server</b> on your own computer. Claude in VS Code connects to it with a secret <b>token</b> and gets tools such as <code>scene</code>, <code>teleport</code>, <code>object_create</code> and <code>upload_begin</code>. Nothing is sent to Second Life except what your accounts do, and every action is written in the account's nearby chat.</p>
+
+<h2><span class="n">1</span>Install Claude Code in VS Code</h2>
+<ol>
+  <li>Open VS Code and go to the Extensions view: <span class="key">Ctrl</span>+<span class="key">Shift</span>+<span class="key">X</span> (<span class="key">⌘</span>+<span class="key">Shift</span>+<span class="key">X</span> on a Mac).</li>
+  <li>Search for <b>Claude Code</b> and install the extension published by <b>Anthropic</b>.</li>
+  <li>Open it with the Claude icon (the orange starburst) at the top right of an open editor, the <b>Claude Code</b> entry in the status bar, or the Command Palette (<span class="key">Ctrl</span>+<span class="key">Shift</span>+<span class="key">P</span>): <b>Claude Code: Open in New Tab</b>.</li>
+  <li>Sign in: choose <b>Claude.ai subscription</b> (or <b>Anthropic Console</b> for API billing), finish in the browser, and paste the code back if asked.</li>
+</ol>
+
+<h3>The <code>claude</code> command in the terminal</h3>
+<p>Connecting the multiviewer is quickest with one command in VS Code's terminal (<b>Terminal → New Terminal</b>). Check whether it is there:</p>
+<pre>claude --version</pre>
+<p>The extension has its own copy of Claude Code for its chat panel, but that doesn't always put the <code>claude</code> command in the terminal. If the command is not found, install the command line once (any one of these), then open a new terminal:</p>
+<table>
+  <tr><th>Windows (PowerShell)</th><td><code>irm https://claude.ai/install.ps1 | iex</code> or <code>winget install Anthropic.ClaudeCode</code></td></tr>
+  <tr><th>macOS and Linux</th><td><code>curl -fsSL https://claude.ai/install.sh | bash</code> or, on a Mac, <code>brew install --cask claude-code</code></td></tr>
+  <tr><th>With Node.js 18 or newer</th><td><code>npm install -g @anthropic-ai/claude-code@latest</code></td></tr>
+</table>
+<p>The command line and the extension share your login and Claude Code's MCP settings; section 4 shows how to check that the extension sees the server. No terminal? Section 3 also shows a way without it.</p>
+
+<h2><span class="n">2</span>Switch on AI agents in the multiviewer</h2>
+<p><b>Per account.</b> An agent only sees the accounts you allow. For each one: <span class="ui">Account…</span> (the ⚙ next to the account) → <span class="ui">Let AI agents use this account (MCP)</span> → <span class="ui">Save</span>. The account list then shows an <b>AI</b> chip on it.</p>
+
+<p><b>The connection details.</b> Open <span class="ui">Settings → AI agents</span>. It should say <i>On for 1 account: agents can connect</i>, and shows the address, the token and two copy buttons.</p>
+<div class="two">
+<figure>
+  <img src="img/account-mcp.png" alt="The account dialog with Let AI agents use this account (MCP) ticked">
+  <figcaption>Account… → RLV and AI agents → Let AI agents use this account (MCP).</figcaption>
+</figure>
+<figure>
+  <img src="img/settings-ai-agents.png" alt="Settings, AI agents tab: state, address, token, port and the copy buttons">
+  <figcaption>Settings → AI agents. The desktop app also shows the port (8082 unless you change it).</figcaption>
+</figure>
+</div>
+
+<h2><span class="n">3</span>Connect Claude to the multiviewer</h2>
+<h3>Recommended: the Claude Code command</h3>
+<ol>
+  <li>In <span class="ui">Settings → AI agents</span>, press <span class="ui">Copy Claude Code command</span>.</li>
+  <li>In VS Code, open the folder you want to work in (any folder will do; an empty one such as <span class="mono">Documents\SL Agent</span> is fine), then open a terminal there: <b>Terminal → New Terminal</b>.</li>
+  <li>Paste the command and press <span class="key">Enter</span>. It looks like this, with your own token:</li>
+</ol>
+<pre>claude mcp add --transport http jitteron-multiviewer http://127.0.0.1:8082/mcp --header "Authorization: Bearer jmv_…"</pre>
+<p>This adds the server for the folder you are in. To have it in every folder, add <code>--scope user</code> straight after <code>claude mcp add</code>:</p>
+<pre>claude mcp add <b>--scope user</b> --transport http jitteron-multiviewer http://127.0.0.1:8082/mcp --header "Authorization: Bearer jmv_…"</pre>
+<p>Check it with <code>claude mcp list</code>: <i>jitteron-multiviewer … ✓ Connected</i> means it works.</p>
+
+<h3>Without a terminal: a <code>.mcp.json</code> file</h3>
+<p>Press <span class="ui">Copy MCP configuration</span>, create a file called <code>.mcp.json</code> in the top of your VS Code folder, paste and save. It looks like this:</p>
+<pre>{
+  "mcpServers": {
+    "jitteron-multiviewer": {
+      "type": "http",
+      "url": "http://127.0.0.1:8082/mcp",
+      "headers": { "Authorization": "Bearer jmv_…" }
+    }
+  }
+}</pre>
+<p>The first time Claude starts in that folder it asks whether to use the servers in <code>.mcp.json</code>: approve it (until then <code>claude mcp list</code> shows it as <i>Pending approval</i>). The file holds your token, so don't put it in a folder you share or commit to Git.</p>
+
+<div class="box">
+  <h3>Which address?</h3>
+  <table>
+    <tr><th>The multiviewer runs as</th><th>Address</th></tr>
+    <tr><td>The desktop app</td><td><code>http://127.0.0.1:8082/mcp</code> (the port is in Settings)</td></tr>
+    <tr><td>The browser version, relay with Docker on this computer</td><td><code>http://localhost:8081/mcp</code></td></tr>
+    <tr><td>The browser version, relay elsewhere</td><td><code>https://&lt;relay address&gt;/mcp</code></td></tr>
+  </table>
+  <p>The copy buttons always fill in the right one.</p>
+</div>
+
+<h2><span class="n">4</span>Check that Claude sees it</h2>
+<ol>
+  <li>Open the Claude panel in VS Code and start a new conversation (servers are picked up when a conversation starts).</li>
+  <li>Type <code>/mcp</code> in the prompt box: the list should show <b>jitteron-multiviewer</b> as <i>Connected</i>. From there you can also reconnect it, turn it off or remove it.</li>
+  <li>Ask: <i>“Which accounts can you use through the Multiviewer?”</i> Claude calls <code>viewer_info</code> and names the accounts with MCP on, and where each one is.</li>
+</ol>
+
+<h2><span class="n">5</span>Working with Claude</h2>
+<p>Ask in plain words. A few to start with:</p>
+<ul>
+  <li><i>“Look around and tell me who is near me.”</i> (<code>scene</code>, <code>look</code>)</li>
+  <li><i>“Take a picture of what my avatar sees.”</i> (needs 3D graphics on for that account)</li>
+  <li><i>“Teleport to Ahern 128/128/30 and say hello in nearby chat.”</i></li>
+  <li><i>“Rez a glowing blue cube in front of me and give it a script that spins it slowly.”</i></li>
+  <li><i>“Make a wooden sign texture that says Welcome and put it on a board.”</i> (an upload: costs L$)</li>
+</ul>
+
+<h3>Permission prompts</h3>
+<p>Claude asks before it uses a tool: allow that one call, or choose the option not to ask again for that tool. To allow all of the multiviewer's tools at once, add this rule to <code>.claude/settings.json</code> in your folder (or <code>~/.claude/settings.json</code> for every folder):</p>
+<pre>{ "permissions": { "allow": ["mcp__jitteron-multiviewer__*"] } }</pre>
+<p>Only do that once you trust what it does: allowed tools run without asking, including ones that spend L$.</p>
+
+<div class="box warn">
+  <h3>Good to know</h3>
+  <ul>
+    <li><b>Uploads cost L$.</b> Textures and animations cost the grid's upload fee (usually L$10); meshes are priced by complexity and stop above L$50 unless you allow more.</li>
+    <li><b>Everything is visible.</b> Each action writes a line in that account's nearby chat, such as <i>AI agent: teleporting to …</i>. <span class="ui">Settings → AI agents</span> also shows the last tool used.</li>
+    <li><b>The viewer must stay open.</b> The tools run inside the multiviewer; when it is closed, or no account has MCP on, Claude's calls are refused.</li>
+    <li><b>Keep the token secret.</b> Whoever has it can act as your MCP accounts while the viewer is open. <span class="ui">New token</span> makes the old one stop working.</li>
+  </ul>
+</div>
+
+<h2><span class="n">6</span>If it doesn't work</h2>
+<table>
+  <tr><th>What you see</th><th>What to do</th></tr>
+  <tr><td><code>claude: command not found</code></td><td>Install the command line (section 1), then open a <i>new</i> terminal; <code>claude doctor</code> checks the install. Or use the <code>.mcp.json</code> file instead.</td></tr>
+  <tr><td>Failed to connect / connection refused</td><td>Is the multiviewer open, with MCP on for an account? Settings → AI agents should say <i>On</i>. Does the port in the command match the one in Settings?</td></tr>
+  <tr><td>401, or “Connect with the token…”</td><td>The token is wrong or was replaced. Copy the command again and re-add: <code>claude mcp remove jitteron-multiviewer</code>, then paste the new command.</td></tr>
+  <tr><td>“No multiviewer page with this token is open”</td><td>Browser version: open the multiviewer page in the browser and leave it open.</td></tr>
+  <tr><td>Could not listen on 127.0.0.1:8082</td><td>Another program uses the port: choose another in Settings → AI agents and copy the command again.</td></tr>
+  <tr><td>“MCP is off for …” or an account is missing</td><td>Switch it on for that account: Account… → Let AI agents use this account (MCP).</td></tr>
+  <tr><td>Claude doesn't list the tools</td><td>Start a new conversation, or reload VS Code (<b>Developer: Reload Window</b>). Check <code>/mcp</code>.</td></tr>
+  <tr><td>Pictures fail</td><td>Pictures need 3D graphics on for that account (the <b>3D</b> chip); Claude can switch it on with the account's permission.</td></tr>
+</table>
+
+<p class="foot">Jitteron Multiviewer · More detail on the tools, limits and security: <span class="mono">docs/mcp.md</span> in the project. Claude Code's own documentation: <span class="mono">code.claude.com/docs</span>.</p>
+
+</body>
+</html>
