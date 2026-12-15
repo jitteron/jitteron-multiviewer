@@ -217,3 +217,68 @@ test("outfits: deleting the worn outfit moves it to Trash and clears the outfit 
   assert.equal(inv.currentOutfit(), null);
   assert.ok(sent.some((m) => m.name === "MoveInventoryFolder"));
 });
+
+test("outfits: wearing one replaces everything worn, also attachments the Current Outfit folder doesn't list, and bakes once", async () => {
+  const { inv, sent, make, items, region } = outfitSetup();
+  const bakes = [];
+  inv.rebake = async (x) => bakes.push(x);
+  // worn from elsewhere: attached but not linked in the Current Outfit folder, its record not loaded yet
+  const ring = make("ring", ASSET.OBJECT);
+  inv.pending = new Map([[ring.id, { ...ring }]]);
+  inv.removeItemLocal(ring.id);
+  region.objects.set(900, { localId: 900, parentId: 7, state: 0, nameValues: { AttachItemID: ring.id } });
+  const outfit = uid();
+  inv.putFolder({ id: outfit, parent: inv.myOutfits, name: "Gym", type: FOLDER.OUTFIT });
+  const top = make("top", ASSET.CLOTHING, 4); // a shirt: the old shirt's layer
+  const skin = make("skin", ASSET.BODYPART, 1);
+  for (const it of [top, skin]) inv.putItem({ id: uid(), parent: outfit, name: it.name, type: ASSET.LINK, invType: it.invType, assetId: it.id });
+  const shirtLink = inv.cofLinksTo((l) => l.assetId === items.shirt.id)[0].id;
+  await inv.wearOutfit(outfit);
+  const detached = sent.filter((m) => m.name === "DetachAttachmentIntoInv").map((m) => m.b.ObjectData.ItemID);
+  assert.deepEqual(detached.sort(), [items.hat.id, ring.id].sort());
+  assert.equal(bakes.length, 1, "one bake for the whole change");
+  assert.deepEqual(bakes[0].want.sort(), [top.id, skin.id].sort());
+  assert.ok(bakes[0].gone.includes(shirtLink));
+  assert.equal(inv.cofLinksTo((l) => l.assetId === items.shape.id).length, 1, "the shape stays: the outfit has none");
+  // the outfit link is made before the bake, so the baked folder version has it
+  const order = sent.map((m) => (m.name === "LinkInventoryItem" && m.b.InventoryBlock.Type === ASSET.LINK_FOLDER ? "base" : m.name));
+  assert.ok(order.includes("base"));
+});
+
+test("outfits: the bake waits until the Current Outfit folder holds the new outfit", async () => {
+  const sent = [];
+  const handlers = new Set();
+  // the grid answers each link with its callback id
+  const send = (name, b) => {
+    sent.push({ name, b });
+    if (name === "LinkInventoryItem") setTimeout(() => [...handlers].forEach((fn) => fn({ id: uid(), parent: uid() }, { callbackId: b.InventoryBlock.CallbackID })), 1);
+  };
+  const region = { objects: new Map(), caps: { UpdateAvatarAppearance: "cap:appearance" }, circuit: { send } };
+  const baked = [];
+  const agent = {
+    agentId: uid(), sessionId: uid(), selfLocalId: 7, region, log() {}, emit() {},
+    on: (ev, fn) => (handlers.add(fn), () => handlers.delete(fn)),
+    caps: { llsd: async (url, body) => baked.push({ url, ...body }) },
+  };
+  const inv = new Inventory(agent);
+  inv.cof = uid();
+  inv.putFolder({ id: inv.cof, parent: uid(), name: "Current Outfit", type: FOLDER.CURRENT_OUTFIT, version: 10 });
+  const jeans = { id: uid(), parent: uid(), name: "jeans", desc: "", type: ASSET.CLOTHING, invType: 18, flags: 5, assetId: uid() };
+  inv.putItem(jeans);
+  inv.ensureCof = async () => {};
+  // the grid answers the link at once, but its folder shows it only from the third read
+  let reads = 0;
+  inv.fetch = async () => {
+    reads++;
+    const f = inv.folders.get(inv.cof);
+    if (reads >= 3 && !inv.cofLinksTo((l) => l.assetId === jeans.id).length) {
+      inv.putItem({ id: uid(), parent: inv.cof, name: "jeans", type: ASSET.LINK, invType: 18, assetId: jeans.id });
+      f.version = 11;
+    }
+  };
+  const origRebake = inv.rebake.bind(inv);
+  inv.rebake = (o) => origRebake({ ...o, stepMs: 1 });
+  await inv.wear([jeans]);
+  assert.equal(reads, 3);
+  assert.deepEqual(baked, [{ url: "cap:appearance", cof_version: 11 }]);
+});

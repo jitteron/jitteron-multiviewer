@@ -100,7 +100,7 @@ export function makeStandIn() {
 }
 
 /** Billboard label (name tags, hover text). */
-export function makeLabel(lines, { color = "#ffffff", bg = "rgba(0,0,0,0.45)", scale = 1 } = {}) {
+export function makeLabel(lines, { color = "#ffffff", bg = "rgba(0,0,0,0.45)", scale = 1, onTop = false } = {}) {
   const canvas = document.createElement("canvas");
   const ctx = canvas.getContext("2d");
   const font = 28;
@@ -116,17 +116,25 @@ export function makeLabel(lines, { color = "#ffffff", bg = "rgba(0,0,0,0.45)", s
     ctx.fill();
   }
   ctx.fillStyle = color;
+  if (!bg) {
+    // no backing (hover text): a shadow keeps it readable against the sky and bright walls
+    ctx.shadowColor = "rgba(0,0,0,0.9)";
+    ctx.shadowBlur = 4;
+    ctx.shadowOffsetX = 1.5;
+    ctx.shadowOffsetY = 1.5;
+  }
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
   lines.forEach((l, i) => ctx.fillText(l, width / 2, 8 + i * (font + 8)));
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: true, depthWrite: false, transparent: true, sizeAttenuation: false });
+  // onTop: drawn over what is in front of it, as hover text is in the desktop viewers
+  const mat = new THREE.SpriteMaterial({ map: tex, depthTest: !onTop, depthWrite: false, transparent: true, sizeAttenuation: false });
   const s = new THREE.Sprite(mat);
   // constant on-screen size (sizeAttenuation off): ~0.55 screen px per canvas px at 800px tall
   const k = 0.00075 * scale;
   s.scale.set(width * k, height * k, 1);
-  s.renderOrder = 10;
+  s.renderOrder = onTop ? 20 : 10;
   s.userData.dispose = () => {
     tex.dispose();
     mat.dispose();

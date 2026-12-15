@@ -118,6 +118,7 @@ export class WorldRenderer {
     this.pickables = [];
     this.backendName = "";
     this.labelTick = 0;
+    this.hoverLabels = new Set(); // entries with hover text in the world, kept upright each frame
     this.drawDistance = settings.drawDistance || 24; // metres from the camera
     this.byFullId = new Map(); // object UUID -> entry (particle targets)
   }
@@ -679,6 +680,7 @@ export class WorldRenderer {
     this.gfx?.untrack(e);
     this.particles?.remove(key);
     if (this.byFullId.get(e.obj.fullId) === e) this.byFullId.delete(e.obj.fullId);
+    this.hoverLabels.delete(e);
     this.disposeMesh(e);
     if (e.label) {
       e.label.userData.dispose?.();
@@ -1505,7 +1507,7 @@ export class WorldRenderer {
 
   updateLabel(e) {
     const o = e.obj;
-    let lines = null, color = "#ffffff", bg = "rgba(0,0,0,0.45)", z = 0;
+    let lines = null, color = "#ffffff", bg = "rgba(0,0,0,0.45)", z = 0, hover = false;
     const rlv = this.agent.rlv;
     if (o.pcode === PCODE_AVATAR) {
       let name = o.name || this.agent.nameOf(o.fullId);
@@ -1520,14 +1522,19 @@ export class WorldRenderer {
       if (!this.settings.showOwnName && o.fullId === this.agent.agentId) lines = null;
       if (rlv && o.fullId !== this.agent.agentId && rlv.restricted("shownametags", o.fullId)) lines = null;
     } else if (o.text && this.settings.showHoverText !== false && (!rlv || rlv.canSeeHoverText(this.rootOf(e).obj.fullId, this.isHud(e)))) {
-      lines = o.text.split("\n").slice(0, 6);
       const c = o.textColor || [1, 1, 1, 1];
-      color = `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${Math.max(0.2, c[3])})`;
-      bg = null;
-      // a HUD is a fraction of the screen tall: the text sits just above it
-      z = (o.scale?.[2] || 0.5) / 2 + (this.isHud(e) ? 0.02 : 0.25);
+      // alpha 0 (llSetText(..., 0.0)) is invisible text, as in the desktop viewers
+      if (c[3] > 0.02) {
+        lines = o.text.split("\n").slice(0, 6);
+        color = `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${Math.max(0.35, c[3])})`;
+        bg = null;
+        hover = !this.isHud(e);
+        // a HUD is a fraction of the screen tall: the text sits just above it.
+        // In the world placeHoverLabel puts it straight above the prim instead.
+        z = (o.scale?.[2] || 0.5) / 2 + (hover ? 0.25 : 0.02);
+      }
     }
-    const lk = lines ? lines.join("\n") + color : null;
+    const lk = lines ? lines.join("\n") + color + hover : null;
     if (lk === e.labelKey) return;
     e.labelKey = lk;
     if (e.label) {
@@ -1535,11 +1542,31 @@ export class WorldRenderer {
       e.label.removeFromParent();
       e.label = null;
     }
+    this.hoverLabels.delete(e);
     if (!lines || !lines.some((l) => l.trim())) return;
-    e.label = makeLabel(lines, { color, bg, scale: o.pcode === PCODE_AVATAR ? 1 : 0.8 });
+    e.label = makeLabel(lines, { color, bg, scale: o.pcode === PCODE_AVATAR ? 1 : 0.8, onTop: hover });
     e.label.position.set(0, 0, z);
     e.label.userData.labelOwner = e;
     e.group.add(e.label);
+    if (hover) {
+      this.hoverLabels.add(e);
+      this.placeHoverLabel(e);
+    }
+  }
+
+  /**
+   * Hover text sits straight above the prim whatever way it is turned (as in
+   * the desktop viewers): above the top of its rotated box, in world up, not the
+   * prim's own z. The label is the prim's child, so the offset is turned back
+   * into the prim's frame.
+   */
+  placeHoverLabel(e) {
+    const q = e.group.getWorldQuaternion(this._hq ??= new THREE.Quaternion());
+    const m = (this._hm ??= new THREE.Matrix4()).makeRotationFromQuaternion(q).elements;
+    const s = e.obj.scale || [0.5, 0.5, 0.5];
+    // world-z half height of the box: |R[2][i]| · size[i] / 2 (column-major elements)
+    const half = (Math.abs(m[2]) * s[0] + Math.abs(m[6]) * s[1] + Math.abs(m[10]) * s[2]) / 2;
+    e.label.position.set(0, 0, half + 0.25).applyQuaternion(q.invert());
   }
 
   refreshNames() {
@@ -1763,6 +1790,10 @@ export class WorldRenderer {
     // download order follows the camera: what is near and in view first
     if (this.labelTick % 10 === 0) this.assets.setView(this.camera);
     if (++this.labelTick % 15 === 0) this.cullLabels();
+    for (const e of this.hoverLabels) {
+      if (!e.label || !this.objects.has(e.key)) this.hoverLabels.delete(e);
+      else if (e.label.visible) this.placeHoverLabel(e);
+    }
     if (this.labelTick % 10 === 5) this.cullObjects();
     if (this.skyDome) this.skyDome.position.copy(this.camera.position);
     if (this.vision) {

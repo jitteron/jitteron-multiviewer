@@ -25,8 +25,12 @@ export class OutfitsUI {
       <div class="outfit-current small"></div>
       <div class="outfit-pane" data-pane="outfits">
         <input type="search" class="outfit-filter" placeholder="Filter outfits…" />
+        <div class="outfit-head" hidden>
+          <a href="#" class="outfit-back" title="Back to all your outfits">← All outfits</a>
+          <div class="outfit-title"></div>
+        </div>
         <ul class="outfit-list list"></ul>
-        <div class="outfit-actions">
+        <div class="outfit-actions" hidden>
           <button class="primary" data-act="wear" title="Replace what you wear with this outfit">Wear</button>
           <button data-act="add" title="Put this outfit on over what you wear">Add</button>
           <button data-act="off" title="Take off what this outfit has">Take off</button>
@@ -48,6 +52,13 @@ export class OutfitsUI {
     this.status = $(".outfit-status");
     this.filterEl = $(".outfit-filter");
     this.filterEl.oninput = () => this.render();
+    this.head = $(".outfit-head");
+    this.title = $(".outfit-title");
+    this.actions = $(".outfit-actions");
+    $(".outfit-back").onclick = (e) => {
+      e.preventDefault();
+      this.back();
+    };
     this.f.body.querySelectorAll("[data-otab]").forEach((b) => {
       b.onclick = () => {
         this.tab = b.dataset.otab;
@@ -63,18 +74,15 @@ export class OutfitsUI {
       if (act === "save") return this.save();
       if (act === "saveas") return this.saveAs();
       if (act === "more") return this.more(b);
-      if (!this.selected) return this.toast("Outfits", "Pick an outfit first.");
+      if (!this.selected) return this.toast("Outfits", "Open an outfit first.");
       if (act === "wear") this.run("Wearing…", () => this.inv.wearOutfit(this.selected, { replace: true }));
       if (act === "add") this.run("Adding…", () => this.inv.wearOutfit(this.selected, { replace: false }));
       if (act === "off") this.run("Taking off…", () => this.inv.takeOffOutfit(this.selected));
     });
+    // a click opens the outfit: only it, with what it has
     this.list.addEventListener("click", (e) => {
       const li = e.target.closest("[data-outfit]");
-      if (li) this.select(li.dataset.outfit);
-    });
-    this.list.addEventListener("dblclick", (e) => {
-      const li = e.target.closest("[data-outfit]");
-      if (li) this.run("Wearing…", () => this.inv.wearOutfit(li.dataset.outfit, { replace: true }));
+      if (li && !this.selected) this.select(li.dataset.outfit);
     });
     this.list.addEventListener("contextmenu", (e) => {
       const li = e.target.closest("[data-outfit]");
@@ -119,17 +127,27 @@ export class OutfitsUI {
     this.render();
   }
 
+  /** Back from one outfit to the list of them. */
+  back() {
+    const id = this.selected;
+    this.selected = null;
+    this.render();
+    this.list.querySelector(`[data-outfit="${id}"]`)?.scrollIntoView({ block: "nearest" });
+  }
+
   async select(id) {
     this.selected = id;
+    this.list.scrollTop = 0;
     this.render();
-    if (!this.contents.has(id)) {
-      try {
-        this.contents.set(id, await this.inv.folderWearables(id));
-      } catch {
-        this.contents.set(id, []);
-      }
-      this.render();
+    // read again each time it is opened: it may have changed since
+    let items;
+    try {
+      items = await this.inv.folderWearables(id);
+    } catch {
+      items = this.contents.get(id) || [];
     }
+    this.contents.set(id, items);
+    if (this.selected === id) this.render();
   }
 
   menu(x, y, id) {
@@ -147,7 +165,7 @@ export class OutfitsUI {
   }
 
   more(btn) {
-    if (!this.selected) return this.toast("Outfits", "Pick an outfit first.");
+    if (!this.selected) return this.toast("Outfits", "Open an outfit first.");
     const r = btn.getBoundingClientRect();
     this.menu(r.left, r.bottom + 4, this.selected);
   }
@@ -157,8 +175,8 @@ export class OutfitsUI {
     if (!name?.trim()) return;
     this.run("Saving…", async () => {
       const id = await this.inv.saveOutfit(name.trim());
-      this.selected = id;
       this.contents.delete(id);
+      this.select(id);
       this.toast("Outfits", `Saved "${name.trim()}" to My Outfits.`);
     });
   }
@@ -168,7 +186,8 @@ export class OutfitsUI {
     const f = this.inv.folders.get(id);
     if (!(await confirmBox(`Replace "${f?.name}" with what you're wearing now?`, { ok: "Replace" }))) return;
     this.contents.delete(id);
-    this.run("Saving…", () => this.inv.updateOutfit(id));
+    await this.run("Saving…", () => this.inv.updateOutfit(id));
+    if (this.selected === id) this.select(id);
   }
 
   async rename(id) {
@@ -204,6 +223,11 @@ export class OutfitsUI {
   }
 
   renderOutfits(cur) {
+    const open = this.selected && this.inv.folders.get(this.selected);
+    if (this.selected && !open) this.selected = null; // deleted meanwhile
+    this.filterEl.hidden = !!open;
+    this.head.hidden = this.actions.hidden = !open;
+    if (open) return this.renderOutfit(open, cur);
     const q = this.filterEl.value.trim().toLowerCase();
     const outfits = this.inv.myOutfits
       ? [...this.inv.kids(this.inv.myOutfits).folders].map((id) => this.inv.folders.get(id)).filter((f) => f && (!q || f.name.toLowerCase().includes(q)))
@@ -216,19 +240,43 @@ export class OutfitsUI {
     this.list.innerHTML = outfits
       .map((f) => {
         const worn = cur?.id === f.id;
-        const sel = this.selected === f.id;
-        let body = "";
-        if (sel) {
-          const items = this.contents.get(f.id);
-          body = !items
-            ? `<div class="muted small">Loading…</div>`
-            : items.length
-              ? `<ul class="outfit-items small">${items.map((it) => `<li class="${this.inv.isWorn(it) ? "worn" : ""}">${esc(it.name)} <span class="muted">${esc(kindLabel(it))}</span></li>`).join("")}</ul>`
-              : `<div class="muted small">Empty</div>`;
-        }
-        return `<li class="outfit${sel ? " selected" : ""}${worn ? " worn" : ""}" data-outfit="${f.id}"><div class="outfit-name">${esc(f.name)}${worn ? ` <span class="badge-worn">worn</span>` : ""}</div>${body}</li>`;
+        return `<li class="outfit${worn ? " worn" : ""}" data-outfit="${f.id}" title="Open: see what it has, wear it"><div class="outfit-name">${esc(f.name)}${worn ? ` <span class="badge-worn">worn</span>` : ""}</div><span class="outfit-open muted">›</span></li>`;
       })
       .join("");
+  }
+
+  /** One outfit: what it has, by kind, worn items marked. */
+  renderOutfit(f, cur) {
+    const worn = cur?.id === f.id;
+    this.title.innerHTML = `${esc(f.name)}${worn ? ` <span class="badge-worn">worn</span>` : ""}`;
+    const items = this.contents.get(f.id);
+    if (!items) {
+      this.list.innerHTML = `<li class="muted small">Loading…</li>`;
+      return;
+    }
+    if (!items.length) {
+      this.list.innerHTML = `<li class="muted small">This outfit has nothing to wear.</li>`;
+      return;
+    }
+    const groups = [
+      ["Body parts", (it) => it.type === ASSET.BODYPART],
+      ["Clothing", (it) => it.type === ASSET.CLOTHING],
+      ["Attachments", (it) => it.type === ASSET.OBJECT],
+      ["Gestures", (it) => it.type === ASSET.GESTURE],
+    ];
+    const rows = [];
+    for (const [head, is] of groups) {
+      const list = items.filter(is).sort((a, b) => kindLabel(a).localeCompare(kindLabel(b)) || a.name.localeCompare(b.name));
+      if (!list.length) continue;
+      rows.push(`<li class="wearing-head">${head}</li>`);
+      for (const it of list) {
+        const on = this.inv.isWorn(it);
+        rows.push(`<li class="wearing-item outfit-item${on ? " worn" : ""}"><span>${esc(it.name)} <span class="muted small">${esc(kindLabel(it))}</span></span>${on ? `<span class="small worn-mark" title="You wear this now">worn</span>` : ""}</li>`);
+      }
+    }
+    const n = items.filter((it) => this.inv.isWorn(it)).length;
+    rows.push(`<li class="muted small outfit-count">${items.length} item${items.length === 1 ? "" : "s"}, ${n} worn now</li>`);
+    this.list.innerHTML = rows.join("");
   }
 
   renderWearing() {

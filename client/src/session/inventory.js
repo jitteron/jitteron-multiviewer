@@ -89,6 +89,7 @@ export class Inventory {
     this.listeners = new Set();
     this.changeTimer = null;
     this.wornCache = new Set(); // item ids linked from the COF
+    this.pendingLinks = new Set(); // LinkInventoryItem replies still to come (rebake waits for them)
     this.loginTime = Math.floor(Date.now() / 1000);
   }
 
@@ -353,11 +354,37 @@ export class Inventory {
     if (targets.length) await this.fetchItems(targets);
   }
 
-  linkToCof(it) {
+  /**
+   * Link an item into the Current Outfit folder. Resolves when the grid has
+   * made the link (its reply carries our callback id), or after `timeout`
+   * either way: the outfit check in rebake() looks at the folder itself.
+   */
+  linkToCof(it, timeout = 8000) {
+    return this.makeLink(it.id, ASSET.LINK, it.invType, it.name, it.desc || "", timeout);
+  }
+
+  makeLink(target, type, invType, name, desc, timeout = 8000) {
+    const cb = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 1) || 1;
+    const done = new Promise((resolve) => {
+      const t = setTimeout(() => {
+        off();
+        resolve(null);
+      }, timeout);
+      t.unref?.(); // (Node) a link the grid never answers doesn't keep the process up
+      const off = this.agent.on?.("inventory-item", (l, info) => {
+        if (info?.callbackId !== cb && !(l && l.parent === this.cof && l.assetId === target)) return;
+        clearTimeout(t);
+        off();
+        resolve(l);
+      }) || (() => {});
+    });
     this.send("LinkInventoryItem", {
       AgentData: this.ad(),
-      InventoryBlock: { CallbackID: 0, FolderID: this.cof, TransactionID: randomUUID(), OldItemID: it.id, Type: ASSET.LINK, InvType: it.invType, Name: stringToBytes(it.name), Description: stringToBytes(it.desc || "") },
+      InventoryBlock: { CallbackID: cb, FolderID: this.cof, TransactionID: randomUUID(), OldItemID: target, Type: type, InvType: invType, Name: stringToBytes(name), Description: stringToBytes(desc) },
     });
+    this.pendingLinks.add(done);
+    done.then(() => this.pendingLinks.delete(done));
+    return done;
   }
 
   cofLinksTo(pred) {
@@ -378,10 +405,29 @@ export class Inventory {
     this.changed();
   }
 
-  /** After changing COF links, ask the simulator to rebake from the new outfit. */
-  async rebake() {
-    await new Promise((r) => setTimeout(r, 1200));
-    await this.fetch(this.cof, true);
+  /**
+   * After changing COF links, ask the simulator to rebake from the new outfit.
+   * The links are made and removed by messages the grid answers in its own
+   * time, and the simulator bakes the folder *version* it is given: baking
+   * before the grid has caught up bakes the old outfit and nothing tries
+   * again. So: wait for the links we asked for, then read the folder until it
+   * has what should be worn (`want`: item ids linked; `gone`: link ids
+   * removed), and only then bake.
+   */
+  async rebake({ want = [], gone = [], tries = 8, stepMs = 750 } = {}) {
+    if (this.pendingLinks.size) await Promise.all([...this.pendingLinks]);
+    for (let i = 0; i < tries; i++) {
+      await new Promise((r) => setTimeout(r, i ? stepMs : 400));
+      await this.fetch(this.cof, true);
+      const linked = new Set(), links = new Set();
+      for (const id of this.kids(this.cof).items) {
+        const l = this.items.get(id);
+        if (!l) continue;
+        links.add(id);
+        if (l.type === ASSET.LINK) linked.add(l.assetId);
+      }
+      if (want.every((id) => linked.has(id)) && gone.every((id) => !links.has(id))) break;
+    }
     const cap = this.agent.region?.caps?.UpdateAvatarAppearance;
     const v = this.folders.get(this.cof)?.version;
     if (cap && v !== undefined) await this.agent.caps.llsd(cap, { cof_version: v });
@@ -393,11 +439,17 @@ export class Inventory {
     return false;
   }
 
-  /** Wear clothing/body parts (replace = take off same-type layers first) or attach objects. */
-  async wear(items, { replace = true, force = false } = {}) {
-    await this.ensureCof();
+  /**
+   * Wear clothing/body parts (replace = take off same-type layers first) or
+   * attach objects. `bake: false` leaves the rebake to the caller, which
+   * gets the changes made (`want`, `gone`) back.
+   */
+  async wear(items, { replace = true, force = false, bake = true, skipCof = false } = {}) {
+    if (!skipCof) await this.ensureCof();
     const rlv = force ? null : this.agent.rlv;
     let appearance = false;
+    const want = [], gone = [];
+    const linkedNow = new Set(); // asked for in this call: one link per item
     for (const raw of items) {
       const it = this.resolve(raw);
       if (it.type === ASSET.CLOTHING || it.type === ASSET.BODYPART) {
@@ -408,17 +460,26 @@ export class Inventory {
           this.rlvBlocked(`You can't wear ${it.name} at the moment (RLV).`);
           continue;
         }
-        if (replacing) this.removeItems(old.map((l) => l.id));
-        if (!this.wornCache.has(it.id)) this.linkToCof(it);
+        if (replacing && old.length) {
+          this.removeItems(old.map((l) => l.id));
+          gone.push(...old.map((l) => l.id));
+        }
+        if (!this.wornCache.has(it.id) && !linkedNow.has(it.id)) {
+          linkedNow.add(it.id);
+          this.linkToCof(it);
+        }
+        want.push(it.id);
         appearance = true;
       } else if (it.type === ASSET.OBJECT) {
         this.attach(it, 0, !replace, { force });
       } else if (it.type === ASSET.GESTURE) {
-        this.linkToCof(it);
+        if (!this.wornCache.has(it.id)) this.linkToCof(it);
       }
     }
-    if (appearance) await this.rebake();
+    if (!bake) return { appearance, want, gone };
+    if (appearance) await this.rebake({ want, gone });
     else setTimeout(() => this.fetch(this.cof, true).catch(() => {}), 1500);
+    return { appearance, want, gone };
   }
 
   /** Objects the Current Outfit folder links to that are not attached to us (link targets must be fetched). */
@@ -472,9 +533,10 @@ export class Inventory {
     if (!this.wornCache.has(it.id)) this.linkToCof(it);
   }
 
-  async takeOff(items, { force = false } = {}) {
-    await this.ensureCof();
+  async takeOff(items, { force = false, bake = true, skipCof = false } = {}) {
+    if (!skipCof) await this.ensureCof();
     let appearance = false;
+    const gone = [];
     for (const raw of items) {
       const it = this.resolve(raw);
       if (it.type === ASSET.BODYPART) continue; // body parts can only be replaced
@@ -483,10 +545,14 @@ export class Inventory {
         continue;
       }
       if (it.type === ASSET.OBJECT) this.send("DetachAttachmentIntoInv", { ObjectData: { AgentID: this.agent.agentId, ItemID: it.id } });
-      else appearance = true;
-      this.removeItems(this.cofLinksTo((l) => l.assetId === it.id).map((l) => l.id));
+      else if (it.type !== ASSET.GESTURE) appearance = true;
+      const links = this.cofLinksTo((l) => l.assetId === it.id).map((l) => l.id);
+      this.removeItems(links);
+      gone.push(...links);
     }
-    if (appearance) await this.rebake();
+    if (!bake) return { appearance, gone };
+    if (appearance) await this.rebake({ gone });
+    return { appearance, gone };
   }
 
   /**
@@ -517,22 +583,43 @@ export class Inventory {
     return items;
   }
 
-  /** Wear every wearable in a folder (and its subfolders): replace the outfit, or add to it. */
-  async wearFolder(id, replace) {
+  /**
+   * Wear every wearable in a folder (and its subfolders): replace the outfit,
+   * or add to it. Replacing takes off everything worn that the folder doesn't
+   * have (clothing, attachments, also ones the Current Outfit folder doesn't
+   * list, and gestures), never body parts, which are swapped for the folder's
+   * own. The avatar is baked once, when the Current Outfit folder holds the
+   * new outfit. `base` (an outfit folder id) becomes the outfit you wear.
+   */
+  async wearFolder(id, replace, { base } = {}) {
     const items = await this.folderWearables(id);
+    await this.ensureCof();
+    const want = [], gone = [];
+    let appearance = false;
     if (replace) {
-      // take off clothing and attachments that are not in the new outfit
-      await this.ensureCof();
+      // attachments not in the Current Outfit folder: their records, so they can be taken off
+      const unknown = [...this.attachedItemIds()].filter((i) => !this.items.has(i));
+      if (unknown.length) await this.fetchItems(unknown).catch(() => {});
       const keep = new Set(items.map((i) => i.id));
-      const off = this.cofLinksTo((l, t) => t && t.type !== ASSET.BODYPART && !keep.has(t.id)).map((l) => this.items.get(l.assetId)).filter(Boolean);
-      if (off.length) await this.takeOff(off);
+      const off = this.wornItems().filter((t) => t.type !== ASSET.BODYPART && !keep.has(t.id));
+      if (off.length) {
+        const r = await this.takeOff(off, { bake: false, skipCof: true });
+        gone.push(...r.gone);
+        appearance ||= r.appearance;
+      }
     }
+    if (base !== undefined) this.setBaseOutfit(base);
     // adding keeps what is on each clothing layer; body parts are always swapped
-    await this.wear(items.filter((it) => it.type !== ASSET.OBJECT), { replace });
+    const r = await this.wear(items.filter((it) => it.type !== ASSET.OBJECT), { replace, bake: false, skipCof: true });
+    want.push(...r.want);
+    gone.push(...r.gone);
+    appearance ||= r.appearance;
     // objects are added either way (an outfit can hold several on one point;
     // replacing already took off what isn't in it), unless they're on already
     const attached = this.attachedItemIds();
     for (const it of items) if (it.type === ASSET.OBJECT && !attached.has(it.id)) this.attach(it, 0, true);
+    if (appearance) await this.rebake({ want, gone });
+    else setTimeout(() => this.fetch(this.cof, true).catch(() => {}), 1500);
   }
 
   // ---- outfits ---------------------------------------------------------------------
@@ -569,10 +656,7 @@ export class Inventory {
     if (old.length) this.removeItems(old.map((l) => l.id));
     const f = id && this.folders.get(id);
     if (!f || !this.cof) return;
-    this.send("LinkInventoryItem", {
-      AgentData: this.ad(),
-      InventoryBlock: { CallbackID: 0, FolderID: this.cof, TransactionID: randomUUID(), OldItemID: f.id, Type: ASSET.LINK_FOLDER, InvType: INV_CATEGORY, Name: stringToBytes(f.name), Description: stringToBytes("") },
-    });
+    this.makeLink(f.id, ASSET.LINK_FOLDER, INV_CATEGORY, f.name, "");
   }
 
   isOutfitFolder(id) {
@@ -587,8 +671,7 @@ export class Inventory {
    * you wear.
    */
   async wearOutfit(id, { replace = true } = {}) {
-    await this.wearFolder(id, replace);
-    if (replace) this.setBaseOutfit(this.isOutfitFolder(id) ? id : null);
+    await this.wearFolder(id, replace, replace ? { base: this.isOutfitFolder(id) ? id : null } : {});
   }
 
   /** Take off what an outfit has (never body parts). */

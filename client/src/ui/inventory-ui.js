@@ -123,7 +123,7 @@ export class InventoryUI {
       if (it.parent === this.inv.cof) continue;
       if (this.matches(it)) rows.push(it);
     }
-    rows.sort((a, b) => (this.recent ? b.created - a.created : a.name.localeCompare(b.name)));
+    rows.sort(newestFirst);
     if (!rows.length) this.tree.innerHTML = `<li class="empty muted">No matching items</li>`;
     for (const it of rows.slice(0, 1500)) this.tree.append(this.itemRow(it, 0, true));
   }
@@ -133,7 +133,8 @@ export class InventoryUI {
     const folders = [...k.folders].map((f) => this.inv.folders.get(f)).filter(Boolean);
     // system folders first (as in the desktop viewer), then alphabetical
     folders.sort((a, b) => (a.type >= 0 && b.type < 0 ? -1 : a.type < 0 && b.type >= 0 ? 1 : a.name.localeCompare(b.name)));
-    const items = [...k.items].map((i) => this.inv.items.get(i)).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+    // items newest first (folders have no date in Second Life: they stay by name)
+    const items = [...k.items].map((i) => this.inv.items.get(i)).filter(Boolean).sort(newestFirst);
     return { folders, items };
   }
 
@@ -185,11 +186,13 @@ export class InventoryUI {
     let label = it.name;
     if (worn) label += kind === "object" ? " (attached)" : " (worn)";
     if (it.type === ASSET.LINK) label += " 🔗";
-    row.innerHTML = `<span class="icon">${KIND_BADGE[kind] || "•"}</span><span class="label"></span>${withPath ? `<span class="path muted"></span>` : ""}`;
+    row.innerHTML = `<span class="icon">${KIND_BADGE[kind] || "•"}</span><span class="label"></span>${withPath ? `<span class="path muted"></span>` : ""}<span class="date muted"></span>`;
     row.querySelector(".label").textContent = label;
     if (withPath) row.querySelector(".path").textContent = this.pathOf(it.parent);
+    const when = it.created || target.created;
+    row.querySelector(".date").textContent = shortDate(when);
     if (worn) row.classList.add("worn");
-    row.title = `${it.desc || ""}${it.desc ? "\n" : ""}${perms(it)}`;
+    row.title = `${it.desc || ""}${it.desc ? "\n" : ""}${when ? `Acquired ${new Date(when * 1000).toLocaleString()}\n` : ""}${perms(it)}`;
     row.ondblclick = () => this.defaultAction(it);
     row.oncontextmenu = (e) => {
       e.preventDefault();
@@ -441,4 +444,18 @@ function showImage(title, te) {
   wrap.querySelector("button").onclick = () => wrap.remove();
   wrap.onclick = (e) => e.target === wrap && wrap.remove();
   document.body.append(wrap);
+}
+
+/** Newest first (the date the item was made or came to you), then by name. */
+export function newestFirst(a, b) {
+  return (b.created || 0) - (a.created || 0) || a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+}
+
+/** A date for an inventory row: the time today, day and month this year, else with the year. */
+export function shortDate(secs, now = new Date()) {
+  if (!secs) return "";
+  const d = new Date(secs * 1000);
+  if (d.toDateString() === now.toDateString()) return d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  if (d.getFullYear() === now.getFullYear()) return d.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
 }

@@ -75,6 +75,15 @@ a.button:hover { background: rgba(148, 163, 184, 0.24); }
 .badge-worn { font-size: 11px; padding: 0 6px; border-radius: 8px; background: var(--accent); color: var(--accent-ink); font-weight: 600; }
 .outfit-items { margin: 4px 0 0 12px; padding: 0; list-style: none; }
 .outfit-items li.worn { color: var(--accent); }
+.outfit-list li.outfit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.outfit-open { font-size: 16px; }
+.outfit-head { display: flex; flex-direction: column; gap: 2px; }
+.outfit-back { font-size: 12px; color: var(--accent); text-decoration: none; align-self: flex-start; }
+.outfit-back:hover { text-decoration: underline; }
+.outfit-title { font-size: 15px; font-weight: 600; }
+.outfit-item.worn > span:first-child { color: var(--accent); }
+.worn-mark { color: var(--accent); }
+.outfit-count { margin-top: 8px; }
 .outfit-actions, .outfit-save { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .wearing-head { margin-top: 8px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: 0.04em; }
 .wearing-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 3px 4px; }
@@ -93,6 +102,8 @@ a.button:hover { background: rgba(148, 163, 184, 0.24); }
 .inv-row .icon { width: 18px; text-align: center; }
 .inv-row .label { overflow: hidden; text-overflow: ellipsis; }
 .inv-row .path { margin-left: auto; padding-left: 10px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+.inv-row .date { margin-left: auto; padding-left: 10px; font-size: 11px; flex: none; font-variant-numeric: tabular-nums; }
+.inv-row .path + .date { margin-left: 0; }
 .inv-row.worn .label { font-weight: 700; color: #a5f3fc; }
 .inv-tree .empty { padding: 4px 8px; }
 .inv-row.drop { background: rgba(56,189,248,.3); outline: 1px dashed var(--accent); }

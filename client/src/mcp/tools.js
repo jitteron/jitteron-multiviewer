@@ -469,7 +469,7 @@ async function look(a, ctx) {
 // inventory
 // ---------------------------------------------------------------------------
 function itemView(it) {
-  return { id: it.id, name: it.name, kind: itemKind(it), ...(it.assetId && it.assetId !== NULL_UUID && it.type === ASSET.TEXTURE ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0) };
+  return { id: it.id, name: it.name, kind: itemKind(it), ...(it.created > 0 ? { acquired: new Date(it.created * 1000).toISOString() } : {}), ...(it.assetId && it.assetId !== NULL_UUID && it.type === ASSET.TEXTURE ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0) };
 }
 
 async function folderByPath(inv, path) {
@@ -820,7 +820,7 @@ export const TOOLS = [
   {
     name: "inventory_list",
     title: "An account's inventory",
-    description: "A folder of an account's inventory: its folders and items (id, name, kind, texture asset ids). `folder` is a path from the top such as \"Textures\" or \"Objects/Furniture\", or a folder id; left out: the top.",
+    description: "A folder of an account's inventory: its folders (by name) and items, newest first (id, name, kind, the date it was acquired, texture asset ids). `folder` is a path from the top such as \"Textures\" or \"Objects/Furniture\", or a folder id; left out: the top.",
     inputSchema: obj({ account: S.account, folder: { type: "string" } }),
     readOnly: true,
     async run(a, ctx) {
@@ -833,7 +833,7 @@ export const TOOLS = [
       const k = inv.kids(id);
       const folders = [...k.folders].map((f) => inv.folders.get(f)).filter(Boolean).map((f) => ({ id: f.id, name: f.name }));
       const items = [...k.items].map((i) => inv.items.get(i)).filter(Boolean).map(itemView);
-      return { account: accountName(s), folder: inv.folders.get(id).name, id, folders: folders.sort((x, y) => x.name.localeCompare(y.name)), items: items.sort((x, y) => x.name.localeCompare(y.name)) };
+      return { account: accountName(s), folder: inv.folders.get(id).name, id, folders: folders.sort((x, y) => x.name.localeCompare(y.name)), items: items.sort((x, y) => (y.acquired || "").localeCompare(x.acquired || "") || x.name.localeCompare(y.name)) };
     },
   },
   {
