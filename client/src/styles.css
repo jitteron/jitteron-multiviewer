@@ -216,7 +216,9 @@ button.gfx.on { background: var(--accent); color: var(--accent-ink); border-colo
 #minimap-wrap canvas { width: 100%; height: 100%; border-radius: 12px; border: 1px solid var(--border); display: block; background: #0d1626; }
 .headless-side { display: grid; gap: 14px; align-content: start; min-width: 220px; }
 #center.rendered #headless { inset: auto 10px 10px auto; padding: 0; overflow: visible; pointer-events: none; }
+/* in 3D the mini-map is off unless Ctrl+Shift+M asks for it */
 #center.rendered #minimap-wrap { width: 170px; pointer-events: auto; opacity: 0.92; }
+#center.rendered #minimap-wrap:not(.in-3d) { display: none; }
 #center.rendered .headless-side { display: none; }
 .movepad { display: grid; grid-template-columns: repeat(3, 46px); gap: 6px; }
 .movepad button { height: 40px; font-size: 16px; padding: 0; touch-action: none; user-select: none; }

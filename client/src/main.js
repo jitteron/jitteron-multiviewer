@@ -2290,8 +2290,15 @@ const MENU = {
   "CTL P": () => $("settings-btn").click(), // Preferences
   "CTL_SHIFT M": (s) => {
     // Mini-map
-    if ($("minimap-wrap").hidden && s.agent.rlv && !s.agent.rlv.canSeeMinimap()) return s.system("The mini-map is hidden at the moment (RLV).");
-    $("minimap-wrap").hidden = !$("minimap-wrap").hidden;
+    const wrap = $("minimap-wrap");
+    const in3d = $("center").classList.contains("rendered");
+    const showing = !wrap.hidden && (!in3d || wrap.classList.contains("in-3d"));
+    if (!showing && s.agent.rlv && !s.agent.rlv.canSeeMinimap()) return s.system("The mini-map is hidden at the moment (RLV).");
+    // in 3D it is off by default: the shortcut shows it there too
+    if (in3d) {
+      wrap.classList.toggle("in-3d", !showing);
+      if (!showing) wrap.hidden = false;
+    } else wrap.hidden = showing;
   },
   "CTL R": (s) => {
     s.agent.setAlwaysRun(!s.agent.alwaysRun);
