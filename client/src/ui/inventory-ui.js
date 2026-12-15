@@ -67,6 +67,8 @@ export class InventoryUI {
     };
     this.inv.onChange(() => this.f.open && this.render());
     agent.on("inventory-offer", (im) => this.offer(im));
+    // the play / stop buttons of animations follow what our avatar plays
+    agent.on("avatar-animation", (id) => id === agent.agentId && this.f.open && this.updatePlayButtons());
   }
 
   toggle() {
@@ -191,6 +193,21 @@ export class InventoryUI {
     if (withPath) row.querySelector(".path").textContent = this.pathOf(it.parent);
     const when = it.created || target.created;
     row.querySelector(".date").textContent = shortDate(when);
+    if (kind === "animation" && target.assetId) {
+      // play it on our avatar, or stop it while it plays
+      const b = document.createElement("button");
+      b.className = "inv-play";
+      b.dataset.anim = target.assetId;
+      b.onclick = (e) => {
+        e.stopPropagation();
+        const start = !this.isPlaying(target.assetId);
+        this.inv.playAnimation(target, start);
+        this.setPlayButton(b, start); // the grid confirms (or not) with the avatar's animation list
+      };
+      b.ondblclick = (e) => e.stopPropagation();
+      this.setPlayButton(b, this.isPlaying(target.assetId));
+      row.querySelector(".date").before(b);
+    }
     if (worn) row.classList.add("worn");
     row.title = `${it.desc || ""}${it.desc ? "\n" : ""}${when ? `Acquired ${new Date(when * 1000).toLocaleString()}\n` : ""}${perms(it)}`;
     row.ondblclick = () => this.defaultAction(it);
@@ -202,6 +219,20 @@ export class InventoryUI {
     this.makeDropTarget(row, it.parent);
     li.append(row);
     return li;
+  }
+
+  isPlaying(assetId) {
+    return (this.agent.animations.get(this.agent.agentId) || []).includes(assetId);
+  }
+
+  setPlayButton(b, playing) {
+    b.textContent = playing ? "■" : "▶";
+    b.title = playing ? "Stop this animation" : "Play this animation on your avatar";
+    b.classList.toggle("playing", playing);
+  }
+
+  updatePlayButtons() {
+    for (const b of this.tree.querySelectorAll(".inv-play")) this.setPlayButton(b, this.isPlaying(b.dataset.anim));
   }
 
   // ---- drag and drop ---------------------------------------------------------------
@@ -306,8 +337,8 @@ export class InventoryUI {
     }
     if (kind === "landmark") items.push({ label: "Teleport", fn: () => this.inv.teleportToLandmark(t) });
     if (kind === "animation") {
-      items.push({ label: "Play in world", fn: () => this.inv.playAnimation(t, true) });
-      items.push({ label: "Stop", fn: () => this.inv.playAnimation(t, false) });
+      if (this.isPlaying(t.assetId)) items.push({ label: "Stop", fn: () => this.inv.playAnimation(t, false) });
+      else items.push({ label: "Play in world", fn: () => this.inv.playAnimation(t, true) });
     }
     if (kind === "texture" || kind === "snapshot") items.push({ label: "Open", fn: () => this.previewTexture(t) });
     if (kind === "notecard" || kind === "script") items.push({ label: "Open", fn: () => this.openText(t) });

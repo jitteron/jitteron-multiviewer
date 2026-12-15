@@ -104,6 +104,10 @@ a.button:hover { background: rgba(148, 163, 184, 0.24); }
 .inv-row .path { margin-left: auto; padding-left: 10px; font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
 .inv-row .date { margin-left: auto; padding-left: 10px; font-size: 11px; flex: none; font-variant-numeric: tabular-nums; }
 .inv-row .path + .date { margin-left: 0; }
+.inv-row .inv-play { margin-left: auto; flex: none; padding: 0 7px; font-size: 11px; line-height: 18px; border-radius: 9px; }
+.inv-row .inv-play.playing { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.inv-row .inv-play + .date { margin-left: 0; }
+.inv-row .path + .inv-play { margin-left: 0; }
 .inv-row.worn .label { font-weight: 700; color: #a5f3fc; }
 .inv-tree .empty { padding: 4px 8px; }
 .inv-row.drop { background: rgba(56,189,248,.3); outline: 1px dashed var(--accent); }
