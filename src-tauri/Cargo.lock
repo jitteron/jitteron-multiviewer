@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "jitteron-multiviewer"
-version = "0.2.0"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "serde_json",

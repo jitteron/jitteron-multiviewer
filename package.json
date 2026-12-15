@@ -1,7 +1,7 @@
 {
   "name": "jitteron-multiviewer",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.2",
   "description": "Jitteron Multiviewer: run several Second Life accounts at once, with 3D graphics for one of them when you need it. Browser (with a small Node relay) or Tauri 2 desktop app.",
   "type": "module",
   "scripts": {

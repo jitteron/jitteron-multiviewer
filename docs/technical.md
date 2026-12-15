@@ -216,7 +216,7 @@ In the browser, the relay does what a page cannot. Everything else it serves is 
 | `VIEWER_LOGIN_URI` | — | Locks the relay to one grid and hides the grid picker |
 | `VIEWER_GRID_NAME` | `this grid` | Name shown for the locked grid |
 | `VIEWER_CHANNEL` | `Jitteron Multiviewer` | Login channel |
-| `VIEWER_VERSION` | `0.2.0.1` | Version sent at login |
+| `VIEWER_VERSION` | `0.2.2.1` | Version sent at login |
 | `ALLOW_PRIVATE_NETWORKS` | `false` | Let the relay reach private and loopback addresses (for example a local OpenSimulator grid) |
 | `RELAY_ALLOW_HOSTS` | — | Specific private hosts to allow without opening the rest, comma-separated |
 | `LOOPBACK_ALIAS` | — | For a grid on this machine that hands out `127.0.0.1`, send that traffic here (`host.docker.internal` in Docker) |
