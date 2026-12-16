@@ -1906,7 +1906,7 @@ export class WorldRenderer {
   }
 
   /**
-   * People list double-click: a close view of another avatar, from the side the
+   * People list camera button and double-click: a close view of another avatar, from the side the
    * camera is on now. False when that avatar isn't drawn (beyond draw distance).
    * Moving or Esc brings the camera back, as after Alt-click.
    */
@@ -1916,6 +1916,16 @@ export class WorldRenderer {
     const target = new THREE.Vector3();
     e.group.getWorldPosition(target);
     target.z += 0.6; // upper body, as for our own avatar
+    this.closeUp(target);
+    return true;
+  }
+
+  /** The same for a place ([x, y, z] in the agent's region): an avatar known only from the region's map. */
+  focusOnPlace(p) {
+    this.closeUp(new THREE.Vector3(...p));
+  }
+
+  closeUp(target) {
     const off = this.camera.position.clone().sub(target);
     const cam = this.cam;
     cam.mode = "orbit";
@@ -1923,7 +1933,6 @@ export class WorldRenderer {
     cam.distance = 3;
     cam.yaw = Math.atan2(off.y, off.x);
     cam.pitch = 0.2;
-    return true;
   }
 
   orbitCamera(dYaw, dPitch) {

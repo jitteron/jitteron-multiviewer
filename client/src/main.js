@@ -708,6 +708,45 @@ function nearby(s) {
 }
 
 /**
+ * Move the 3D view's camera to an avatar. One too far away to be drawn is known
+ * only from the region's map: the camera goes there, and closes in on the avatar
+ * when the simulator has sent it. Moving or Esc brings the camera back.
+ */
+function lookAtAvatar(s, id) {
+  const a = s.agent;
+  const world = worldFor(s);
+  if (!world) {
+    return toast("Camera", `Moving the camera needs 3D graphics, which are off for ${s.label}.`, [
+      { label: "Turn on 3D", primary: true, fn: async () => {
+        if (graphics.session !== s) await toggleGraphics(s);
+        if (worldFor(s)) lookAtAvatar(s, id);
+      } },
+      { label: "Cancel" },
+    ]);
+  }
+  const lim = a.rlv?.camera();
+  if (lim?.unlock) return s.system("The camera can't be moved at the moment (RLV).");
+  if (a.mouselook) setMouselook(false, { session: s });
+  goHome(); // a window such as the profile would cover the view
+  if (world.focusOnAvatar(id)) return;
+  for (const r of a.regions.values()) {
+    const c = r.coarse.find((x) => x.id === id);
+    if (!c) continue;
+    // the map gives heights in steps of 4 m, and 0 or 1020 for "unknown"
+    const z = c.z > 0 && c.z < 1020 ? c.z : r.heightmap.sample(c.x, c.y) + 1;
+    world.focusOnPlace([c.x + r.originX - a.region.originX, c.y + r.originY - a.region.originY, z]);
+    const focus = world.cam.focus;
+    let tries = 20;
+    const timer = setInterval(() => {
+      const moved = worldFor(s) !== world || world.cam.focus !== focus; // the camera is elsewhere by now
+      if (moved || world.focusOnAvatar(id) || !--tries) clearInterval(timer);
+    }, 500);
+    return;
+  }
+  s.system(`${a.rlv?.hideNames(id) ? "That avatar" : a.nameOf(id)} is no longer nearby.`);
+}
+
+/**
  * Keep a list's rows across updates (keyed by `key`): rows are made once by
  * `make(item)` -> { li, update(item) } and only updated after that, so a click
  * on a row's button is never lost to a rebuild.
@@ -745,10 +784,13 @@ function renderPeople() {
     const li = document.createElement("li");
     li.classList.add("person");
     li.onclick = (e) => !e.target.closest("button") && toolsFor(s).showProfile(p.id, shownName(p.id));
-    li.ondblclick = () => graphics.session === s && graphics.world?.focusOnAvatar(p.id);
+    li.ondblclick = (e) => !e.target.closest("button") && worldFor(s) && lookAtAvatar(s, p.id);
     const name = Object.assign(document.createElement("span"), { className: "name" });
     const dist = Object.assign(document.createElement("span"), { className: "dist" });
-    li.append(name, dist, button("IM", () => openIM(s, p.id)), button("Offer TP", () => {
+    const cam = button("📷", () => lookAtAvatar(s, p.id));
+    cam.title = "Move the camera to them";
+    cam.setAttribute("aria-label", cam.title);
+    li.append(name, dist, cam, button("IM", () => openIM(s, p.id)), button("Offer TP", () => {
       a.offerTeleport(p.id);
       s.system(`Teleport offer sent to ${a.nameOf(p.id)}`);
     }));

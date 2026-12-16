@@ -94,12 +94,15 @@ export class SessionTools {
     this.profileUI = new ProfileUI({ agent: a, world, chat, toast: sToast, openGroup: (r) => this.showGroup(r) });
     this.groupUI = new GroupUI({ agent: a, world, chat, toast: sToast, showProfile: (id, name) => this.showProfile(id, name) });
     this.profileEditUI = new ProfileEditUI({ agent: a, world, toast: sToast, showProfile: (id, name) => this.showProfile(id, name) });
+    // prims the build window has selected stay selected when another window lets go of them
+    const keep = (region, localId) => !!this.buildUI?.selection.some((x) => x.region === region && x.obj.localId === localId);
+    this.searchUI.keepSelected = this.profileUI.keepSelected = keep;
     this.inspectUI = new InspectUI({
       agent: a,
       toast: sToast,
       showProfile: (id, name) => this.showProfile(id, name),
       edit: (e) => this.opts.editObject?.(s, e),
-      keep: (region, localId) => !!this.buildUI?.selection.some((x) => x.region === region && x.obj.localId === localId),
+      keep,
     });
     this.groupUI.titleSuffix = ` — ${s.label}`;
     this.searchUI.openGroup = (id, name) => this.showGroup({ kind: "group", id, name });
@@ -197,6 +200,7 @@ export class SessionTools {
     this.disposeBuild();
     this.scope?.dispose();
     this.profileUI?.close();
+    this.searchUI?.cancelProfile?.();
     this.groupUI?.close();
     for (const u of [this.inventoryUI, this.outfitsUI, this.searchUI, this.profileUI, this.groupUI]) u?.f.el.remove();
     this.inventoryUI = this.outfitsUI = this.searchUI = this.profileUI = this.groupUI = null;

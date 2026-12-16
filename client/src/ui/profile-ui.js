@@ -1,6 +1,6 @@
 // Profile window: a person's full profile on its own, opened from the People
 // and Friends lists. It draws the profile with the Search window's code
-// (picture, groups, interests, picks, classifieds, first life, notes); a group
+// (picture, what they wear, groups, interests, picks, classifieds, first life, notes); a group
 // link opens in the Search window.
 import { Floater } from "./floater.js";
 import { SearchUI } from "./search-ui.js";

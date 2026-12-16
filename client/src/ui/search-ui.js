@@ -7,10 +7,13 @@ import { PAGE_SIZE, PLACE_CATEGORIES, EVENT_CATEGORIES, CLASSIFIED_CATEGORIES, L
 import { NULL_UUID } from "../net/uuid.js";
 import { textureBox } from "./texture-image.js";
 import { findSlurls, makeSlurl } from "../net/slurl.js";
+import { watchWorn, detectGear } from "../session/worn.js";
+import { guessLanguage } from "../session/language.js";
 
 /** The profile's tabs: [id, label, the profile parts it shows]. */
 const PROFILE_TABS = [
   ["about", "About", ["properties", "groups"]],
+  ["worn", "Wearing", ["worn"]],
   ["interests", "Interests", ["interests"]],
   ["picks", "Picks", ["picks"]],
   ["classifieds", "Classifieds", ["classifieds"]],
@@ -319,7 +322,7 @@ export class SearchUI {
         shownImage = img;
         q(".pf-pic").replaceWith(textureBox(assets, img, { className: "pf-pic", empty: "No picture" }));
       }
-      q(".pf-meta").replaceChildren(...this.profileMeta(r, p, data.done));
+      q(".pf-meta").replaceChildren(...this.profileMeta(r, p, data.done, data));
       for (const [id, label, parts] of tabs) {
         const list = parts.length === 1 && Array.isArray(data[parts[0]]) ? data[parts[0]] : null;
         tabButtons.get(id).textContent = list?.length ? `${label} (${list.length})` : label;
@@ -336,15 +339,23 @@ export class SearchUI {
     };
 
     render();
-    this.cancelProfile = this.dir.profile(r.id, (p) => {
+    const cancelParts = this.dir.profile(r.id, (p) => {
       if (this.current !== r) return;
-      data = p;
+      data = { ...p, worn: data.worn };
       render();
     });
+    const stopWorn = watchWorn(this.agent, r.id, (worn) => {
+      data = { ...data, worn };
+      render();
+    }, { keep: this.keepSelected });
+    this.cancelProfile = () => {
+      cancelParts();
+      stopWorn();
+    };
   }
 
-  /** The lines under the name: born and age, partner, account, link. */
-  profileMeta(r, p, done) {
+  /** The lines under the name: born and age, partner, account, link, languages, known systems worn. */
+  profileMeta(r, p, done, data = {}) {
     const out = [];
     const line = (label, ...content) => {
       const d = document.createElement("div");
@@ -352,8 +363,14 @@ export class SearchUI {
       d.append(...content);
       out.push(d);
     };
+    const gear = detectGear(data.worn || []);
+    const gearLine = () => {
+      if (!gear.length) return;
+      line("Detected", ...gear.map((g) => Object.assign(document.createElement("span"), { className: "chip pf-gear", textContent: g.label, title: `${g.about}\nSeen in: ${g.items.join(", ")}` })));
+    };
     if (!p) {
       line("", done ? "No profile answer from the simulator." : "Loading…");
+      gearLine();
       return out;
     }
     const online = r.online || p.flags & PROFILE_FLAG.ONLINE;
@@ -379,6 +396,11 @@ export class SearchUI {
     ].filter(Boolean);
     if (account.length) line("Account", account.join(" · "));
     if (p.url) line("Web", link(p.url));
+    const stated = data.interests?.languages?.trim();
+    const guess = stated ? "" : guessLanguage(`${p.about || ""}\n${p.flAbout || ""}`);
+    if (stated) line("Language", stated);
+    else if (data.interests || done) line("Language", guess ? `${guess} (guessed from the profile text)` : "not stated");
+    gearLine();
     return out;
   }
 
@@ -409,6 +431,20 @@ export class SearchUI {
           out.push(ul);
         }
         return out;
+      }
+      case "worn": {
+        const worn = data.worn;
+        if (!worn) return [el("p", { className: "muted", textContent: "Not in sight: what someone wears shows only while they are near this account." })];
+        const out = [];
+        if (r.id !== this.agent.agentId) out.push(el("p", { className: "muted small", textContent: "Second Life doesn't show other people's HUDs. RLV, Mama Allpa and other systems are recognised by the names and floating text of what is worn, so one that is only a HUD won't show." }));
+        for (const g of detectGear(worn)) out.push(el("p", { className: "small" }, el("b", { textContent: `${g.label}: ` }), `${g.about} (${g.items.join(", ")})`));
+        if (!worn.length) return [...out, el("p", { className: "muted", textContent: "No attachments." })];
+        const ul = el("ul", { className: "list pf-list pf-worn" });
+        for (const it of worn) {
+          const title = [it.name, it.description, it.text && `Floating text: ${it.text}`, `${it.prims} prim${it.prims === 1 ? "" : "s"}`].filter(Boolean).join("\n");
+          ul.append(el("li", { title }, el("span", { className: "name", textContent: it.name || (it.name === undefined ? "(name not received)" : "(no name)") }), el("span", { className: "dist", textContent: it.pointName })));
+        }
+        return [...out, ul];
       }
       case "interests": {
         const i = data.interests;

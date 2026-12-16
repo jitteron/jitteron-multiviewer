@@ -120,6 +120,7 @@ Each account has its own tool windows, titled with its name. They hide while you
 ## Chat, notices and teleports
 
 - **Chat**: nearby chat and IM tabs are kept per account. `/channel text` chats on a channel. **All accounts** sends nearby chat from every online account.
+- **Nearby** (**Social → Nearby**): 📷 moves the 3D camera to an avatar (<kbd>Esc</kbd> or moving brings it back). A click on an avatar opens their profile. Its **Wearing** tab lists their attachments, and the lines under the name show their language (from the profile's Languages field, else guessed from the profile text) and known systems such as RLV and Mama Allpa. Those are recognised by the names and floating text of what is worn. Second Life doesn't send other people's HUDs, so a system that is only a HUD can't be detected.
 - **Notices** (**Social → Notices**): script dialogs (`llDialog`, `llTextBox`), teleport offers and requests, friendship and inventory offers, URL offers and alerts, so each can be answered later. A notice for an account you aren't looking at shows a toast with **Show**.
 - **Teleport** (**World → Teleport**): a region and coordinates, or a SLURL, or **Go home**. Tick **Teleport all online accounts** to send every account.
 - **Bring others here**: teleports every other online account to where the selected one stands.

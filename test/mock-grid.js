@@ -397,6 +397,8 @@ function welcome(rinfo) {
     objectBlock(13, { pos: [128, 126, 24.5], pathCurve: 0x20, profileCurve: 5, color: [240, 200, 80] }),
     objectBlock(20, { pcode: 47, fullId: AGENT, pos: [128, 120, 23.4], scale: [0.45, 0.6, 1.9], nv: "FirstName STRING RW SV Test\nLastName STRING RW SV Resident\nTitle STRING RW SV " }),
     objectBlock(22, { pos: [0, 0, 0], parent: 21, state: 0x10, mesh: MESH_ID, texture: BOM_UPPER, color: [255, 255, 255] }),
+    objectBlock(23, { pos: [0, 0, 0], scale: [0.15, 0.15, 0.1], parent: 21, state: 0x72, name: "OpenCollar 8.3" }),
+    objectBlock(24, { pos: [0, 0, 0], scale: [0.15, 0.15, 0.1], parent: 21, state: 0xc1, name: "Mama Allpa tummy", text: "Week 12" }),
     objectBlock(21, { pcode: 47, fullId: "cccccccc-0000-4000-8000-000000000003", pos: [131, 125, 23.4], scale: [0.45, 0.6, 1.8], nv: "FirstName STRING RW SV Ada\nLastName STRING RW SV Example\nTitle STRING RW SV Mock friend" }),
   ];
   send(rinfo, "ObjectUpdate", { RegionData: { RegionHandle: HANDLE, TimeDilation: 65535 }, ObjectData: objs.slice(0, 3) }, true);
