@@ -143,6 +143,7 @@ RLV is per account (**Account… → Enable RLV**, from its next login). The Res
 | --- | --- |
 | **3D graphics** | Renderer (WebGPU, falling back to WebGL 2), draw distance, texture size, detail, max particles, shadows, point lighting, environment, ambient occlusion, screen space reflections, mirrors, transparent water, floating text, your own name tag |
 | **General** | The draw distance for accounts without graphics, 8 to 256 m (32 m by default). It sets how far around them the simulator sends objects. Shorter uses less bandwidth and memory. |
+| **AI chat** | The AI chat settings every account uses unless it has its own: default xAI key, API address, models, reasoning effort, global context, prices; and the usage and cost of all accounts' AI calls, or one account's |
 | **AI agents** | The MCP address, token and port, copy buttons and **New token** |
 | **Chat logs** | Whether chat is saved, for which conversations (nearby chat, IMs, group chats, the viewer's own notes), a new file each day, and where |
 | **Controls** | Keys and Firestorm-style shortcuts |
@@ -170,7 +171,7 @@ Both AI features are off for every account until you turn them on.
 
 Every action an agent takes is written in the account's nearby chat, for example *AI agent: made a box "Cube"*. The full reference is in [mcp.md](mcp.md).
 
-**AI chat (Grok).** Select an account, press **AI chat**, save an xAI key under **Shared settings** (or **AI key** for this account only), and tick **AI chats in nearby chat as this account** and/or turn on **Answer IMs**. The full reference is in [ai-chat.md](ai-chat.md).
+**AI chat (Grok).** Select an account, press **AI chat**, save an xAI key in **Settings → AI chat** (or **AI key** for this account only), and tick **AI chats in nearby chat as this account** and/or turn on **Answer IMs**. The full reference is in [ai-chat.md](ai-chat.md).
 
 ![AI chat, Behaviour tab](screenshots/ai-chat.png)
 

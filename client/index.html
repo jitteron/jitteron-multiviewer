@@ -397,6 +397,7 @@
         <nav class="tabs dlg-tabs" role="tablist">
           <button type="button" class="tab active" data-tab="graphics" role="tab" aria-selected="true">3D graphics</button>
           <button type="button" class="tab" data-tab="general" role="tab" aria-selected="false">General</button>
+          <button type="button" class="tab" data-tab="ai" role="tab" aria-selected="false">AI chat</button>
           <button type="button" class="tab" data-tab="agents" role="tab" aria-selected="false">AI agents</button>
           <button type="button" class="tab" data-tab="chats" role="tab" aria-selected="false">Chat logs</button>
           <button type="button" class="tab" data-tab="controls" role="tab" aria-selected="false">Controls</button>
@@ -480,6 +481,17 @@
                 </label>
                 <p class="hint">How far around them the simulator sends objects. Shorter uses less bandwidth and memory.</p>
               </div>
+            </fieldset>
+          </section>
+
+          <section class="dlg-page stack" data-tab="ai" hidden>
+            <fieldset>
+              <legend>For every account</legend>
+              <div id="ai-shared-settings"></div>
+            </fieldset>
+            <fieldset>
+              <legend>Usage</legend>
+              <div id="ai-usage-settings"></div>
             </fieldset>
           </section>
 

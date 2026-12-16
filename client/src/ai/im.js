@@ -3,7 +3,8 @@
 // IM agent (bots/server/src/ai/imGrokAgent.js):
 // - it only answers: someone IMs, it replies; it never starts a conversation
 // - messages that arrive close together get one answer (COALESCE_MS)
-// - it takes a moment to "think", shows "typing…" before each line, and sends a long reply
+// - it takes a moment to "think", then shows "typing…" before each line for as long as
+//   typing it takes at the account's typing speed (imTypingWpm), and sends a long reply
 //   as several lines
 // - offline (stored) IMs, system messages, group chats and objects are not answered
 // - a bounce ("User not online", busy, blocked) stops it IMing that person until they write again
@@ -27,6 +28,7 @@ export const IM_DEFAULTS = {
   imMemoryMaxLines: 60, // memory per person, in lines (0 = no limit)
   imHandoffMinutes: 10, // after you write yourself, the AI stays out of that IM this long
   imMaxPerHour: 30, // replies per person per hour, at most
+  imTypingWpm: 40, // typing speed: each line shows "typing…" as long as it takes at this speed (0: a short random time)
   imIndex: {}, // partner id -> { name, lastAt, count, memoryLines }
   imOff: {}, // partner id -> { name, at }: the AI is switched off for this person
 };
@@ -34,7 +36,10 @@ export const IM_DEFAULTS = {
 const COALESCE_MS = 4000;
 const THINK_MS = [2500, 7000];
 const LINE_MS = [1800, 4500];
-const TYPING_REFRESH_MS = 5000;
+const TYPING_MIN_MS = 1200;
+const TYPING_MAX_MS = 30_000; // nobody waits longer than this for one line
+const BETWEEN_LINES_MS = [400, 1400]; // a breath between lines, not typing
+const TYPING_REFRESH_MS = 4000;
 const DEDUPE_MS = 4000;
 const SUMMARY_RETRY_MS = 60_000;
 const MAX_LINE_CHARS = 1000;
@@ -45,6 +50,18 @@ const DIALOG_BUSY_AUTO_RESPONSE = 20;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const between = ([a, b]) => a + Math.floor(Math.random() * (b - a + 1));
 const isNullId = (id) => !id || String(id).startsWith("00000000");
+
+/**
+ * How long a person typing at `wpm` words per minute (five characters a word)
+ * takes to write `line`, varied a little so it doesn't look mechanical;
+ * between TYPING_MIN_MS and TYPING_MAX_MS. 0 wpm: the old short random time.
+ */
+export function typingMs(line, wpm, random = Math.random) {
+  if (!(wpm > 0)) return LINE_MS[0] + Math.floor(random() * (LINE_MS[1] - LINE_MS[0] + 1));
+  const perChar = 60_000 / (wpm * 5);
+  const ms = String(line).length * perChar * (0.85 + random() * 0.35);
+  return Math.round(Math.min(TYPING_MAX_MS, Math.max(TYPING_MIN_MS, ms)));
+}
 const SYSTEM_NAMES = new Set(["second life", "linden lab", "linden robot"]);
 
 /** A grid bounce for an IM we sent: they are offline, busy, or don't take IMs. "" if it isn't one. */
@@ -397,9 +414,12 @@ export class AiIm {
 
     let lines = 0;
     try {
+      const fixed = this.service.imTiming?.lineMs; // tests: a fixed range
       for (const line of splitReplyLines(text).map((l) => fitIm(l))) {
         if (!still()) break;
-        await this.typed(id, between(this.timing("lineMs", LINE_MS)));
+        if (lines && !fixed) await sleep(between(BETWEEN_LINES_MS));
+        if (!still()) break;
+        await this.typed(id, fixed ? between(fixed) : typingMs(line, Number(chat.imTypingWpm ?? IM_DEFAULTS.imTypingWpm)));
         if (!still()) break;
         agent.sendIM(id, line);
         this.session.noteAiIm?.(id, t.name, line);

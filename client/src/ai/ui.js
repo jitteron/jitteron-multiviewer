@@ -1,65 +1,13 @@
 // The AI chat window: one account's Grok chat, as AIChat's web app shows it — the live
-// transcript with "say" and "AI reply", Behaviour, Memory, the chat's own key and Usage —
-// plus the shared settings every account falls back on (default key, model, global context,
-// prices). Opened from the session toolbar ("AI chat").
+// transcript with "say" and "AI reply", Behaviour, Memory, the chat's own key and Usage.
+// The settings every account falls back on (default key, model, global context, prices)
+// are in Settings → AI chat (shared-ui.js). Opened from the session toolbar ("AI chat").
 import { Floater, confirmBox } from "../ui/floater.js";
-import { GROK_MODELS, REASONING_EFFORTS, effortsFor } from "./grok.js";
+import { effortsFor } from "./grok.js";
+import { el, field, check, flash, fmtInt, clock, when, fillModels, fillEfforts } from "./ui-common.js";
+import { UsageView } from "./shared-ui.js";
 import { compactBatch } from "./engine.js";
 import { imBatch } from "./im.js";
-
-const PURPOSE = { reply: "Reply (addressed)", smart: "Smart (may stay quiet)", summary: "Memory summary", im: "IM reply", "im-memory": "IM memory (per person)" };
-const OUTCOME = { spoke: "spoke", quiet: "stayed quiet", dropped: "dropped (stop word)", saved: "saved", error: "error" };
-const PERIODS = [
-  [24, "24 h"],
-  [168, "7 days"],
-  [720, "30 days"],
-  [8760, "Year"],
-];
-
-function el(tag, props = {}, ...children) {
-  const node = document.createElement(tag);
-  for (const [k, v] of Object.entries(props)) {
-    if (v == null || v === false) continue;
-    if (k === "className") node.className = v;
-    else if (k === "dataset") Object.assign(node.dataset, v);
-    else if (k.startsWith("on")) node.addEventListener(k.slice(2).toLowerCase(), v);
-    else if (k in node) node[k] = v;
-    else node.setAttribute(k, v);
-  }
-  for (const c of children.flat()) {
-    if (c == null || c === false || c === "") continue;
-    node.append(c.nodeType ? c : document.createTextNode(String(c)));
-  }
-  return node;
-}
-
-const fmtInt = (n) => Math.round(Number(n || 0)).toLocaleString("en-US");
-function fmtTokens(n) {
-  const v = Math.round(Number(n || 0));
-  if (v >= 1e9) return `${(v / 1e9).toFixed(2)}B`;
-  if (v >= 1e6) return `${(v / 1e6).toFixed(2)}M`;
-  if (v >= 1e4) return `${(v / 1e3).toFixed(1)}k`;
-  return fmtInt(v);
-}
-function fmtUsd(n) {
-  if (n == null || !Number.isFinite(Number(n))) return "—";
-  const v = Number(n);
-  if (v === 0) return "$0.00";
-  if (Math.abs(v) < 0.01) return `$${v.toFixed(4)}`;
-  return `$${v.toFixed(2)}`;
-}
-const fmtPct = (part, whole) => (whole ? `${Math.round((100 * part) / whole)}%` : "—");
-const fmtMs = (ms) => (ms >= 1000 ? `${(ms / 1000).toFixed(1)} s` : `${Math.round(ms)} ms`);
-const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
-
-/** Text field / select / textarea with a label. */
-function field(label, input, hint) {
-  return el("label", {}, label, input, hint ? el("span", { className: "hint" }, hint) : null);
-}
-function check(label, input) {
-  return el("label", { className: "check" }, input, label);
-}
 
 export class AiChatWindow {
   /**
@@ -67,21 +15,19 @@ export class AiChatWindow {
    * @param toast    (title, text) => void
    * @param place    positions a new floater in the centre pane
    */
-  constructor(service, { toast, place } = {}) {
+  constructor(service, { toast, place, openSettings } = {}) {
     this.service = service;
     this.toast = toast || (() => {});
     this.chat = null;
     this.off = [];
     this.tab = "transcript";
-    this.usageHours = 24;
-    this.usageScope = "chat";
-    this.liveModels = [];
     this.f = new Floater("ai-chat", "AI chat", { width: 560, height: 600 });
     place?.(this.f.el);
     this.f.el.classList.add("ai-window");
     this.build();
     this.f.onShow = () => this.render();
     service.on("usage", () => this.f.open && this.tab === "usage" && this.renderUsage());
+    this.openSettings = openSettings || (() => {});
     service.on("change", () => this.f.open && this.render());
   }
 
@@ -133,7 +79,6 @@ export class AiChatWindow {
       ["ims", "IMs"],
       ["key", "AI key"],
       ["usage", "Usage"],
-      ["shared", "Shared settings"],
     ];
     this.tabsEl = el(
       "div",
@@ -150,7 +95,15 @@ export class AiChatWindow {
     this.buildIms();
     this.buildKey();
     this.buildUsage();
-    this.buildShared();
+    b.append(
+      el(
+        "p",
+        { className: "hint ai-shared-link" },
+        "The default key, models, global context and prices for every account are in ",
+        el("a", { href: "#", onclick: (e) => (e.preventDefault(), this.openSettings()) }, "Settings → AI chat"),
+        ".",
+      ),
+    );
   }
 
   setTab(id) {
@@ -289,27 +242,11 @@ export class AiChatWindow {
 
   /** Fill a model picker: the catalog, models the key offers, and "Custom…". `blank` names the default. */
   fillModels(select, value, blank) {
-    select.replaceChildren();
-    if (blank) select.append(el("option", { value: "" }, blank));
-    const groups = new Map();
-    for (const m of GROK_MODELS) {
-      if (!groups.has(m.group)) groups.set(m.group, el("optgroup", { label: m.group }));
-      groups.get(m.group).append(el("option", { value: m.id }, m.label));
-    }
-    const known = new Set(GROK_MODELS.map((m) => m.id));
-    const live = this.liveModels.filter((id) => !known.has(id));
-    if (live.length) groups.set("Offered by your key", el("optgroup", { label: "Offered by your key" }, live.map((id) => el("option", { value: id }, id))));
-    select.append(...groups.values(), el("option", { value: "__custom" }, "Custom…"));
-    const ids = new Set([...known, ...live]);
-    select.value = !value ? "" : ids.has(value) ? value : "__custom";
-    return value && !ids.has(value) ? value : "";
+    return fillModels(select, value, blank, this.service.liveModels || []);
   }
 
   fillEfforts(select, model, value, blank) {
-    const allowed = effortsFor(model);
-    select.replaceChildren(el("option", { value: "" }, blank), ...REASONING_EFFORTS.filter((e) => allowed.includes(e.id)).map((e) => el("option", { value: e.id }, e.label)));
-    select.value = allowed.includes(value) ? value : "";
-    select.disabled = !allowed.length;
+    fillEfforts(select, model, value, blank);
   }
 
   syncModel(i, changed) {
@@ -382,6 +319,7 @@ export class AiChatWindow {
       imHistory: el("input", { type: "number", min: 10, max: 200 }),
       imMemoryMaxLines: el("input", { type: "number", min: 0, max: 1000 }),
       imMaxPerHour: el("input", { type: "number", min: 1, max: 600 }),
+      imTypingWpm: el("input", { type: "number", min: 0, max: 200 }),
     });
     // the main switch takes effect at once, like the per-person ones
     i.imEnabled.onchange = () => this.chat?.update({ imEnabled: i.imEnabled.checked });
@@ -397,12 +335,13 @@ export class AiChatWindow {
       field("When you write yourself (minutes)", i.imHandoffMinutes, "When you type in an IM yourself, the AI leaves that conversation to you this long. It sees your lines as its own. 0: it keeps answering."),
       el("div", { className: "row" }, field("History per person (messages)", i.imHistory), field("Memory per person (lines)", i.imMemoryMaxLines)),
       el("p", { className: "hint" }, "The newest messages with each person go to the AI word for word. Older ones are folded into what it remembers about that person, a few at a time. Memory 0 = no limit."),
+      field("Typing speed (words per minute)", i.imTypingWpm, "They see \"typing…\" before each line for as long as typing it takes at this speed, so a long answer takes longer. About 40 is an ordinary typist. 0: a few seconds whatever the length."),
       field("Replies per person per hour, at most", i.imMaxPerHour, "A brake, should it end up talking with another bot."),
       el("div", { className: "row actions" }, el("button", { type: "submit", className: "primary" }, "Save"), (this.imSaved = el("span", { className: "hint", hidden: true }, "Saved"))),
     );
     f.onsubmit = (e) => {
       e.preventDefault();
-      this.chat?.update({ imEnabled: i.imEnabled.checked, imRespondTo: i.imRespondTo.value, imNames: i.imNames.value, imHandoffMinutes: i.imHandoffMinutes.value, imHistory: i.imHistory.value, imMemoryMaxLines: i.imMemoryMaxLines.value, imMaxPerHour: i.imMaxPerHour.value });
+      this.chat?.update({ imEnabled: i.imEnabled.checked, imRespondTo: i.imRespondTo.value, imNames: i.imNames.value, imHandoffMinutes: i.imHandoffMinutes.value, imHistory: i.imHistory.value, imMemoryMaxLines: i.imMemoryMaxLines.value, imMaxPerHour: i.imMaxPerHour.value, imTypingWpm: i.imTypingWpm.value });
       flash(this.imSaved);
     };
     this.imPeople = el("div", { className: "ai-people" });
@@ -422,6 +361,7 @@ export class AiChatWindow {
       i.imHistory.value = cfg.imHistory;
       i.imMemoryMaxLines.value = cfg.imMemoryMaxLines;
       i.imMaxPerHour.value = cfg.imMaxPerHour;
+      i.imTypingWpm.value = cfg.imTypingWpm ?? 40;
     }
     const people = c.im.list();
     this.imPeople.replaceChildren(
@@ -544,7 +484,7 @@ export class AiChatWindow {
           el("li", {}, "Go to ", el("a", { href: "https://console.x.ai", target: "_blank", rel: "noopener" }, "console.x.ai"), " and sign in (an X account or email works)."),
           el("li", {}, "Add credits or a payment method under Billing, since the API is paid per use."),
           el("li", {}, "Open API Keys, choose Create API key, and copy the key (it starts with xai-)."),
-          el("li", {}, "Paste it above and save, or save it once as the default key under Shared settings for every account."),
+          el("li", {}, "Paste it above and save, or save it once as the default key in Settings → AI chat for every account."),
         ),
       ),
     );
@@ -560,103 +500,12 @@ export class AiChatWindow {
   }
 
   buildUsage() {
-    this.usageScopeSel = el("select", { onchange: () => ((this.usageScope = this.usageScopeSel.value), this.renderUsage()) }, el("option", { value: "chat" }, "This account"), el("option", { value: "all" }, "All accounts"));
-    this.usagePeriod = el("select", { onchange: () => ((this.usageHours = Number(this.usagePeriod.value)), this.renderUsage()) }, PERIODS.map(([h, l]) => el("option", { value: h }, l)));
-    this.usageBody = el("div", { className: "ai-usage-body" });
-    this.panes.usage.append(
-      el("div", { className: "row" }, field("Calls of", this.usageScopeSel), field("Period", this.usagePeriod)),
-      this.usageBody,
-      el("p", { className: "hint" }, "Cost is what xAI reported for a call, else an estimate from the prices under Shared settings."),
-    );
-  }
-
-  buildShared() {
-    const i = (this.si = {
-      apiKey: el("input", { type: "password", placeholder: "xai-… (leave blank to keep)", autocomplete: "new-password", spellcheck: false }),
-      baseUrl: el("input", { type: "text", placeholder: "https://api.x.ai/v1" }),
-      model: el("select", {}),
-      modelCustom: el("input", { type: "text", maxLength: 80, placeholder: "e.g. grok-4.6" }),
-      reasoningEffort: el("select", {}),
-      summaryModel: el("select", {}),
-      summaryCustom: el("input", { type: "text", maxLength: 80, placeholder: "e.g. grok-4-1-fast-non-reasoning" }),
-      globalContext: el("textarea", { rows: 6, placeholder: "Rules for every account's AI: house rules, what to never say, facts about you…" }),
-      searchPer1k: el("input", { type: "number", min: 0, step: "any" }),
+    this.usageView = new UsageView(this.service, {
+      scopes: () => [["chat", "This account"], ["", "All accounts"]],
+      chatIdOf: (v) => (v === "chat" ? this.chat?.id || "-" : ""),
+      scope: "chat",
     });
-    this.sharedKeyStatus = el("p", { className: "hint" });
-    this.sharedCustom = field("Custom default model id", i.modelCustom);
-    this.summaryCustomRow = field("Custom memory model id", i.summaryCustom);
-    const syncShared = () => {
-      this.sharedCustom.hidden = i.model.value !== "__custom";
-      this.summaryCustomRow.hidden = i.summaryModel.value !== "__custom";
-      const model = i.model.value === "__custom" ? i.modelCustom.value.trim() : i.model.value;
-      this.fillEfforts(i.reasoningEffort, model, i.reasoningEffort.value || this.service.defaults().reasoningEffort, "None sent");
-    };
-    i.model.onchange = syncShared;
-    i.summaryModel.onchange = syncShared;
-    this.syncShared = syncShared;
-    this.pricesBody = el("tbody");
-    const f = el(
-      "form",
-      { className: "ai-form", autocomplete: "off" },
-      el("p", { className: "hint" }, "Every account's AI chat uses these unless it has its own key and model."),
-      this.sharedKeyStatus,
-      field("Default xAI API key", i.apiKey),
-      el("div", { className: "row actions" }, el("button", { type: "button", className: "danger", onclick: () => this.service.updateDefaults({ clearApiKey: true }) }, "Remove default key"), el("button", { type: "button", onclick: (e) => this.refreshModels(e.target) }, "Load models from xAI")),
-      field("API base URL", i.baseUrl, "xAI's OpenAI-compatible API. In the browser the relay only forwards to the hosts in its AI_PROXY_HOSTS (api.x.ai)."),
-      el("div", { className: "row" }, field("Default model", i.model), field("Default reasoning effort", i.reasoningEffort)),
-      this.sharedCustom,
-      field("Memory model", i.summaryModel, "Writes the memory summaries. Blank follows the default model; a fast, cheap model is enough."),
-      this.summaryCustomRow,
-      field("Global context", i.globalContext, "Sent with every account's AI after its character and instructions, and overrides them. The memory writer gets it too."),
-      el("h3", {}, "Prices (USD per million tokens)"),
-      el("p", { className: "hint" }, "Only for calls xAI did not price itself. Blank = unknown."),
-      el("table", { className: "ai-table" }, el("thead", {}, el("tr", {}, el("th", {}, "Model"), el("th", {}, "Input"), el("th", {}, "Cached"), el("th", {}, "Output"))), this.pricesBody),
-      field("Web search, USD per 1000 searches", i.searchPer1k),
-      el(
-        "div",
-        { className: "row actions" },
-        el("button", { type: "submit", className: "primary" }, "Save"),
-        el("button", { type: "button", className: "danger", onclick: async () => (await confirmBox("Forget every recorded AI call (usage and cost)?", { ok: "Clear" })) && this.service.clearUsage() }, "Clear usage log"),
-        (this.sharedSaved = el("span", { className: "hint", hidden: true }, "Saved")),
-      ),
-    );
-    f.onsubmit = (e) => {
-      e.preventDefault();
-      const prices = { models: {}, searchPer1k: i.searchPer1k.value };
-      for (const tr of this.pricesBody.children) {
-        const [input, cached, output] = [...tr.querySelectorAll("input")].map((x) => x.value);
-        prices.models[tr.dataset.model] = { input, cached, output };
-      }
-      try {
-        this.service.updateDefaults({
-          ...(i.apiKey.value.trim() ? { apiKey: i.apiKey.value } : {}),
-          baseUrl: i.baseUrl.value,
-          model: i.model.value === "__custom" ? i.modelCustom.value : i.model.value,
-          reasoningEffort: i.reasoningEffort.value,
-          summaryModel: i.summaryModel.value === "__custom" ? i.summaryCustom.value : i.summaryModel.value,
-          globalContext: i.globalContext.value,
-          prices,
-        });
-        i.apiKey.value = "";
-        flash(this.sharedSaved);
-      } catch (err) {
-        this.toast("AI settings", err.message);
-      }
-    };
-    this.panes.shared.append(f);
-  }
-
-  async refreshModels(btn) {
-    btn.disabled = true;
-    try {
-      this.liveModels = await this.service.models(this.chat?.chat.apiKey);
-      this.toast("AI chat", `${this.liveModels.length} models offered by the key.`);
-      this.render();
-    } catch (e) {
-      this.toast("AI chat", e.message);
-    } finally {
-      btn.disabled = false;
-    }
+    this.panes.usage.append(this.usageView.el);
   }
 
   // -------------------------------------------------------------------------
@@ -666,13 +515,12 @@ export class AiChatWindow {
     const c = this.chat;
     this.f.el.querySelector(".floater-title h2").textContent = c ? `AI chat — ${c.session.label}` : "AI chat";
     for (const b of this.tabsEl.children) b.classList.toggle("active", b.dataset.tab === this.tab);
-    const shared = this.tab === "shared" || this.tab === "usage";
+    const shared = this.tab === "usage";
     for (const [id, p] of Object.entries(this.panes)) p.hidden = id !== this.tab || (!c && !shared);
     this.noAccount.hidden = !!c || shared;
     this.enabled.disabled = !c;
     this.enabled.checked = !!c?.chat.enabled;
     this.renderStatus();
-    if (this.tab === "shared") return this.renderShared();
     if (this.tab === "usage") return this.renderUsage();
     if (!c) return;
     if (this.tab === "transcript") this.renderTranscript();
@@ -769,92 +617,12 @@ export class AiChatWindow {
   renderKey() {
     const k = this.chat.keyInfo();
     const d = this.service.publicDefaults();
-    this.keyStatus.textContent = k.own ? `This account uses its own key (${k.hint}).` : d.keySet ? `This account uses the default key (${d.keyHint}) from Shared settings.` : "No key yet: add one here, or a default key under Shared settings.";
+    this.keyStatus.textContent = k.own ? `This account uses its own key (${k.hint}).` : d.keySet ? `This account uses the default key (${d.keyHint}) from Settings → AI chat.` : "No key yet: add one here, or a default key in Settings → AI chat.";
     this.keyClear.hidden = !k.own;
   }
 
-  renderShared() {
-    const d = this.service.publicDefaults(), i = this.si, s = this.service.settings.ai;
-    this.sharedKeyStatus.textContent = d.keySet ? `Default key saved (${d.keyHint}).` : "No default key: accounts without their own key stay quiet.";
-    i.baseUrl.value = d.baseUrl;
-    i.modelCustom.value = this.fillModels(i.model, s.model || d.model, "");
-    i.reasoningEffort.value = d.reasoningEffort;
-    i.summaryCustom.value = this.fillModels(i.summaryModel, d.savedSummaryModel, `Same as the default model (${d.model})`);
-    i.globalContext.value = d.globalContext;
-    this.syncShared();
-    this.fillEfforts(i.reasoningEffort, i.model.value === "__custom" ? i.modelCustom.value : i.model.value, d.reasoningEffort, "None sent");
-    const prices = d.prices || { models: {} };
-    const models = [...new Set([d.model, d.summaryModel, ...Object.keys(prices.models || {}), ...this.service.report({ hours: 8760 }).models])].filter(Boolean).sort();
-    this.pricesBody.replaceChildren(
-      ...models.map((m) => {
-        const p = prices.models?.[m] || {};
-        const num = (v) => el("input", { type: "number", min: 0, step: "any", value: v ?? "" });
-        return el("tr", { dataset: { model: m } }, el("td", {}, m), el("td", {}, num(p.input)), el("td", {}, num(p.cached)), el("td", {}, num(p.output)));
-      }),
-    );
-    i.searchPer1k.value = prices.searchPer1k ?? "";
-  }
-
   renderUsage() {
-    this.usagePeriod.value = String(this.usageHours);
-    this.usageScopeSel.value = this.usageScope;
-    const chatId = this.usageScope === "chat" ? this.chat?.id || "-" : "";
-    const r = this.service.report({ hours: this.usageHours, chatId });
-    const t = r.totals;
-    const tile = (label, value, sub = "") => el("div", { className: "ai-tile" }, el("div", { className: "label" }, label), el("div", { className: "value" }, value), sub ? el("div", { className: "sub" }, sub) : null);
-    const table = (headers, rows) => el("table", { className: "ai-table" }, el("thead", {}, el("tr", {}, headers.map((h) => el("th", {}, h)))), el("tbody", {}, rows));
-    const tokenCells = (x) => [el("td", {}, fmtInt(x.calls)), el("td", {}, fmtTokens(x.input)), el("td", {}, `${fmtTokens(x.cached)} · ${fmtPct(x.cached, x.input)}`), el("td", {}, fmtTokens(x.output)), el("td", {}, fmtTokens(x.reasoning)), el("td", {}, fmtUsd(x.cost))];
-    const heads = ["Calls", "Input", "Cached", "Output", "Reasoning", "Cost"];
-    const label = (key) => {
-      const [p, o] = key.split("/");
-      return `${PURPOSE[p] || p} — ${OUTCOME[o] || o}`;
-    };
-    this.usageBody.replaceChildren(
-      el(
-        "div",
-        { className: "ai-tiles" },
-        tile("Cost", fmtUsd(t.cost), t.calls && t.priced < t.calls - t.errors ? `${t.calls - t.errors - t.priced} calls unpriced` : ""),
-        tile("Calls", fmtInt(t.calls), `${fmtInt(t.spoke)} spoke · ${fmtInt(t.quiet)} quiet${t.errors ? ` · ${t.errors} errors` : ""}`),
-        tile("Input tokens", fmtTokens(t.input), `${fmtPct(t.cached, t.input)} from cache`),
-        tile("Output tokens", fmtTokens(t.output), `${fmtTokens(t.reasoning)} reasoning`),
-        tile("Avg time", t.avgMs ? fmtMs(t.avgMs) : "—", t.maxMs ? `max ${fmtMs(t.maxMs)}` : ""),
-        tile("Web searches", fmtInt(t.searches)),
-      ),
-      r.unpriced.length ? el("p", { className: "hint" }, `No price for ${r.unpriced.join(", ")}: add one under Shared settings.`) : "",
-      t.calls ? el("h3", {}, "By call") : el("p", { className: "hint" }, "No AI calls in this period."),
-      t.calls ? table(["Call", ...heads], r.byKind.map((x) => el("tr", {}, el("td", {}, label(x.key)), tokenCells(x)))) : "",
-      t.calls ? el("h3", {}, "By model") : "",
-      t.calls ? table(["Model", ...heads], r.byModel.map((x) => el("tr", {}, el("td", {}, x.key), tokenCells(x)))) : "",
-      t.calls && !chatId ? el("h3", {}, "By account") : "",
-      t.calls && !chatId ? table(["Account", ...heads], r.byChat.map((x) => el("tr", {}, el("td", {}, x.key), tokenCells(x)))) : "",
-      t.calls ? el("h3", {}, "Newest calls") : "",
-      t.calls
-        ? table(
-            ["When", ...(chatId ? [] : ["Account"]), "Call", "Model", "In", "Cached", "Out", "Time", "Cost"],
-            r.recent.map((x) =>
-              el(
-                "tr",
-                { className: x.outcome === "error" ? "error" : "" },
-                el("td", {}, when(x.at)),
-                chatId ? null : el("td", {}, x.chatName),
-                el("td", {}, `${x.purpose}/${OUTCOME[x.outcome] || x.outcome}${x.searches ? ` · web ${x.searches}` : ""}`),
-                el("td", {}, `${x.model}${x.effort ? `:${x.effort}` : ""}${x.own ? " · own key" : ""}`),
-                el("td", {}, fmtTokens(x.input)),
-                el("td", {}, fmtTokens(x.cached)),
-                el("td", {}, fmtTokens(x.output)),
-                el("td", {}, fmtMs(x.ms)),
-                el("td", { title: x.cost == null ? "No price for this model" : x.costTicks != null ? "Reported by xAI" : "Estimated from the saved prices" }, fmtUsd(x.cost)),
-              ),
-            ),
-          )
-        : "",
-      r.allTime.calls ? el("p", { className: "hint" }, `All time: ${fmtInt(r.allTime.calls)} calls, ${fmtUsd(r.allTime.cost)}${r.allTime.firstAt ? ` since ${when(r.allTime.firstAt)}` : ""}.`) : "",
-    );
+    this.usageView.render();
   }
 }
 
-function flash(node) {
-  node.hidden = false;
-  clearTimeout(node._t);
-  node._t = setTimeout(() => (node.hidden = true), 1500);
-}

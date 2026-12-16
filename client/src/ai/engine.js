@@ -150,6 +150,7 @@ export function normalizeChatPatch(body = {}) {
   if (body.imMemoryMaxLines !== undefined) patch.imMemoryMaxLines = clampInt(body.imMemoryMaxLines, 0, 1000, 60);
   if (body.imHandoffMinutes !== undefined) patch.imHandoffMinutes = clampInt(body.imHandoffMinutes, 0, 1440, 10);
   if (body.imMaxPerHour !== undefined) patch.imMaxPerHour = clampInt(body.imMaxPerHour, 1, 600, 30);
+  if (body.imTypingWpm !== undefined) patch.imTypingWpm = clampInt(body.imTypingWpm, 0, 200, 40);
   return patch;
 }
 

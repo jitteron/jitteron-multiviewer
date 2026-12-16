@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 
 const { AiService } = await import("../client/src/ai/engine.js");
 const { MemoryStore } = await import("../client/src/ai/store.js");
-const { deliveryFailureReason, splitReplyLines } = await import("../client/src/ai/im.js");
+const { deliveryFailureReason, splitReplyLines, typingMs } = await import("../client/src/ai/im.js");
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const ME = "11111111-1111-1111-1111-111111111111";
@@ -272,3 +272,16 @@ test("new accounts don't share their people list or switches", async () => {
   assert.equal(b.im.isOff(BOB), false);
   assert.notEqual(a.chat.imIndex, b.chat.imIndex);
 });
+
+test("IM: typing takes as long as the line at the typing speed, within limits", () => {
+  const mid = () => 0.5; // no variation beyond the middle (×1.025)
+  // 40 wpm = 200 characters a minute = 300 ms a character
+  assert.equal(typingMs("x".repeat(40), 40, mid), Math.round(40 * 300 * 1.025));
+  assert.ok(typingMs("x".repeat(80), 40, mid) > typingMs("x".repeat(40), 40, mid), "a longer line takes longer");
+  assert.ok(typingMs("x".repeat(40), 80, mid) < typingMs("x".repeat(40), 40, mid), "a faster typist takes less");
+  assert.equal(typingMs("ok", 40, mid), 1200, "never less than a moment");
+  assert.equal(typingMs("x".repeat(1000), 40, mid), 30000, "never more than 30 s a line");
+  const ms = typingMs("x".repeat(400), 0, mid);
+  assert.ok(ms >= 1800 && ms <= 4500, "0 wpm: the short random time, whatever the length");
+});
+

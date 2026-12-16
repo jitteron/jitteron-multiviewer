@@ -23,6 +23,7 @@ import mcpGuidePdf from "../../docs/guides/vscode-claude.pdf?url"; // Settings â
 import { IS_TAURI, nativeFetch, saveFile } from "./net/platform.js";
 import { AiService } from "./ai/engine.js";
 import { AiChatWindow } from "./ai/ui.js";
+import { SharedSettingsView, UsageView, usageAccounts } from "./ai/shared-ui.js";
 import { confirmBox, popupMenu } from "./ui/floater.js";
 import { defaultStore } from "./ai/store.js";
 import { ChatLogger } from "./chatlog/logger.js";
@@ -95,7 +96,7 @@ let aiWindow = null;
 /** The AI chat window; with a tab (and a person on the IMs tab), opens it there instead of toggling. */
 function openAiChat(tab, personId) {
   if (!aiWindow) {
-    aiWindow = new AiChatWindow(ai, { toast: (title, text) => toast(title, text, [{ label: "OK" }], 6000), place: placeFloater });
+    aiWindow = new AiChatWindow(ai, { toast: (title, text) => toast(title, text, [{ label: "OK" }], 6000), place: placeFloater, openSettings: () => openSettingsAt("ai") });
     aiWindow.f.el.classList.add("workspace");
   }
   const s = focused();
@@ -2131,6 +2132,20 @@ $("cl-pick").onclick = () => chatLog.pickFolder().catch((e) => e?.name !== "Abor
 $("cl-access").onclick = () => chatLog.regainAccess();
 $("settings-dialog").addEventListener("close", () => chatLog.flush());
 
+// Settings â†’ AI chat: the AI chat settings every account uses unless it has
+// its own (key, model: in its AI chat window), and the usage of them all
+const aiShared = new SharedSettingsView(ai, { toast: (title, text) => toast(title, text, [{ label: "OK" }], 6000) });
+const aiUsage = new UsageView(ai, { scopes: () => [["", "All accounts"], ...usageAccounts(ai)] });
+$("ai-shared-settings").append(aiShared.el);
+$("ai-usage-settings").append(aiUsage.el);
+const aiTabShown = () => $("settings-dialog").open && !document.querySelector('#settings-dialog .dlg-page[data-tab="ai"]').hidden;
+function renderAiSettings() {
+  aiShared.render();
+  aiUsage.render();
+}
+ai.on("change", () => aiTabShown() && aiShared.render());
+ai.on("usage", () => aiTabShown() && aiUsage.render());
+
 // ---------------------------------------------------------------------------
 // Settings dialog
 // ---------------------------------------------------------------------------
@@ -2168,6 +2183,7 @@ $("settings-btn").onclick = () => {
   $("show-hover").checked = settings.showHoverText;
   $("show-own").checked = settings.showOwnName;
   renderMcp();
+  renderAiSettings();
   $("settings-dialog").showModal();
 };
 $("environment").innerHTML = $("view-env").innerHTML = ENVIRONMENT_CHOICES.map(([v, label]) => `<option value="${v}">${label}</option>`).join("");

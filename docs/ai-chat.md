@@ -15,11 +15,10 @@ It is off for every account until you switch it on.
 
 ## Using it
 
-1. Select an account and press **AI chat** in the toolbar.
-2. Under **Shared settings**, save an xAI API key (or save one for just this account under
-   **AI key**). Get one at [console.x.ai](https://console.x.ai): sign in, add credits under
+1. Open **Settings → AI chat** and save an xAI API key there: every account uses it unless
+   it has its own (saved in its AI chat window under **AI key**). Get one at [console.x.ai](https://console.x.ai): sign in, add credits under
    Billing, then API Keys → Create API key.
-3. Tick **AI chats in nearby chat as this account**, and/or turn on **Answer IMs** in the
+2. Select an account, press **AI chat** in the toolbar, and tick **AI chats in nearby chat as this account**, and/or turn on **Answer IMs** in the
    **IMs** tab. The account list shows a green **Chat AI** chip on
    accounts where it is on.
 
@@ -33,7 +32,11 @@ The window has the same tabs as AIChat:
 | **Memory** | Buffer size, memory on/off, memory limit, the memory itself (editable), **Update memory now**, **Clear buffer**, **Start over**. |
 | **AI key** | This account's own xAI key (optional). |
 | **Usage** | Calls, tokens (with the share served from xAI's prompt cache), reasoning tokens, web searches, response times and cost, for this account or all accounts, per call type, model and account, and the newest calls. |
-| **Shared settings** | Default key, API base URL, default model and effort, memory model, global context, prices, and clearing the usage log. |
+
+**Settings → AI chat** holds what every account shares: the default key, API base URL,
+default model and effort, memory model, global context, prices and clearing the usage log.
+An account's own key (**AI key**) and model (**Behaviour**) override them. Below that is the
+same usage report, for all accounts or any one of them.
 
 Lines you type in the viewer's own chat bar as that avatar count too: like AIChat's "say as
 the AI", the AI sees them as its own words.
@@ -88,7 +91,9 @@ settings** in the bar opens that person there.
   are folded into that person's memory, so it remembers them across sessions without
   mixing people up. The character, instructions, model and key are the account's.
 - **Human pacing.** IMs that arrive close together are answered together; it waits a moment,
-  shows "typing…", and sends long replies as several lines.
+  shows "typing…" before each line for as long as typing it takes at the account's
+  **Typing speed** (IMs tab; 40 words per minute by default, at most 30 s a line), pauses
+  briefly between lines, and sends long replies as several lines.
 - **Who it answers.** Everyone, friends only, or a list of names. It never answers the
   viewer's own accounts (no AI-to-AI loops), group chats, objects, offline IMs, busy
   replies or system messages. A reply of `[skip]` sends nothing.
@@ -132,7 +137,7 @@ Exactly as AIChat:
   shared key, here both are yours.
 - **Web search** uses Grok's Web Search tool through the Responses API. Each search is billed.
 - Cost is what xAI reports per call (`cost_in_usd_ticks`), else an estimate from the prices
-  you enter under Shared settings.
+  you enter in Settings → AI chat.
 
 ## Where things are kept
 
