@@ -172,6 +172,14 @@
                   <p class="muted small">Movement keys (WASD, arrows, E / C, F to fly) work when no text field has focus.</p>
                 </div>
               </div>
+              <!-- along the bottom, under the 3D view or the mini-map -->
+              <div id="hover-bar" role="group" aria-label="Hover height">
+                <label for="hover-range">Hover height</label>
+                <input id="hover-range" type="range" min="-2" max="2" step="0.01" value="0" />
+                <input id="hover-num" type="number" min="-2" max="2" step="0.01" value="0" aria-label="Hover height in metres" />
+                <span class="muted small">m</span>
+                <button type="button" id="hover-reset" title="Back to 0">Reset</button>
+              </div>
               <div id="login-pane" hidden>
                 <form id="session-login-form" class="card">
                   <h2 id="lp-title">Log in</h2>

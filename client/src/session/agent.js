@@ -21,6 +21,10 @@ import { Transfers } from "./transfer.js";
 import { Builder, parseObjectProperties } from "./build.js";
 import { Rlv, RLV_POINTS } from "./rlv.js";
 import { VIEWER_CHANNEL, VIEWER_VERSION } from "../net/platform.js";
+import { LLSD } from "../net/llsd.js";
+
+/** Hover height goes this far up and down, in metres (the grid's own limit). */
+export const MAX_HOVER = 2;
 
 export const CONTROL = {
   AT_POS: 0x1,
@@ -182,6 +186,7 @@ export class Agent extends Emitter {
     this.drawDistance = 128;
     this.names = new Map(); // uuid -> name
     this.appearances = new Map(); // avatar uuid -> { bakes, version, hover }
+    this.hoverHeight = null; // metres, as chosen here; null = never chosen: whatever the grid has
     this.animations = new Map(); // avatar uuid -> [anim ids]
     this.friends = new Map(); // uuid -> { id, online, rights }
     this.status = "offline";
@@ -375,6 +380,7 @@ export class Agent extends Emitter {
   }
 
   async afterMainCaps(region) {
+    this.resendHoverHeight();
     // Wear the rest of the outfit's attachments (the simulator restores only some)
     if (!this.outfitAttached && region.caps.FetchInventoryDescendents2 && this.inventory.cof) {
       this.outfitAttached = true;
@@ -399,6 +405,48 @@ export class Agent extends Emitter {
     this.region = region;
     region.isMain = true;
     this.emit("region-changed", region);
+    this.resendHoverHeight(); // a neighbour we walked into has its capabilities already
+  }
+
+  // -------------------------------------------------------------------------
+  // Hover height (Firestorm's "Hover Height": the avatar a little up or down)
+  // -------------------------------------------------------------------------
+  /** The hover height in force: the one chosen here, else what the grid says our avatar has. */
+  get currentHover() {
+    return this.hoverHeight ?? this.appearances.get(this.agentId)?.hover ?? 0;
+  }
+
+  get canHover() {
+    return !!this.region?.caps?.AgentPreferences;
+  }
+
+  /** Set it for our own view only (while the slider moves); sendHoverHeight() shows it to everyone. */
+  setHoverHeight(z) {
+    z = Math.round(Math.max(-MAX_HOVER, Math.min(MAX_HOVER, Number(z) || 0)) * 100) / 100;
+    this.hoverHeight = z;
+    this.emit("hover-height", z);
+    return z;
+  }
+
+  /** Tell the simulator, one request at a time, so the last height chosen is the one that stays. */
+  sendHoverHeight() {
+    const send = async () => {
+      const region = this.region;
+      const cap = region?.caps?.AgentPreferences;
+      if (!cap) throw new Error("this region doesn't support hover height");
+      const z = this.hoverHeight;
+      if (z === null || (region === this.hoverSent?.region && z === this.hoverSent.z)) return;
+      await this.caps.llsd(cap, { hover_height: LLSD.real(z) });
+      this.hoverSent = { region, z };
+    };
+    const p = (this.hoverQueue || Promise.resolve()).then(send);
+    this.hoverQueue = p.catch(() => {});
+    return p;
+  }
+
+  /** Every region has to be told again. */
+  resendHoverHeight() {
+    if (this.hoverHeight !== null && this.canHover) this.sendHoverHeight().catch((e) => this.log(`hover height: ${e.message}`));
   }
 
   // -------------------------------------------------------------------------

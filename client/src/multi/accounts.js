@@ -17,6 +17,7 @@ export const ACCOUNT_DEFAULTS = {
   trustOwnAccounts: true, // teleport offers from the other accounts here are accepted
   acceptInventory: false,
   rlv: false, // RestrainedLove API for this account (from its next login)
+  hoverHeight: null, // metres; null = never set here, so the grid's own is left alone
   mcp: false, // AI agents may use this account through the MCP interface (mcp/)
 };
 

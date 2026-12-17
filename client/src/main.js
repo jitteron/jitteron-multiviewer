@@ -498,9 +498,51 @@ function renderCenter() {
     minimap = null;
     $("minimap-wrap").replaceChildren();
   }
+  renderHover();
   renderQuickInfo();
   renderLoginPane();
 }
+
+// Hover height, along the bottom with and without 3D. Moving the slider shows on our own
+// avatar at once; letting go sends it, as in Firestorm.
+let hoverShown = null; // the session the bar shows
+let hoverDragging = false;
+function renderHover() {
+  const s = focused();
+  const a = s?.online ? s.agent : null;
+  const ok = !!a?.canHover;
+  for (const id of ["hover-range", "hover-num", "hover-reset"]) $(id).disabled = !ok;
+  $("hover-range").title = ok ? "Move your avatar up or down. Everyone sees it." : a ? "Not available in this region (yet)" : "Log in to change the hover height";
+  if (s === hoverShown && (hoverDragging || document.activeElement === $("hover-num"))) return;
+  hoverShown = s;
+  showHover(a ? a.currentHover : s?.account.hoverHeight ?? 0);
+}
+function showHover(z) {
+  $("hover-range").value = z;
+  $("hover-num").value = Number(z).toFixed(2);
+}
+function previewHover(z) {
+  const s = focused();
+  if (s?.online) s.agent.setHoverHeight(z);
+}
+function commitHover(z) {
+  hoverDragging = false;
+  const s = focused();
+  if (!s?.online) return;
+  s.saveHoverHeight(z);
+  showHover(s.agent.currentHover);
+}
+$("hover-range").oninput = (e) => {
+  hoverDragging = true;
+  $("hover-num").value = Number(e.target.value).toFixed(2);
+  previewHover(e.target.value);
+};
+$("hover-range").onchange = (e) => commitHover(e.target.value);
+// after the mouse, the movement keys walk again instead of moving the slider
+$("hover-range").onpointerup = (e) => setTimeout(() => e.target.blur());
+$("hover-num").onchange = (e) => commitHover(e.target.value);
+$("hover-num").onkeydown = (e) => e.key === "Enter" && e.target.blur();
+$("hover-reset").onclick = () => commitHover(0);
 
 function renderQuickInfo() {
   const s = focused();

@@ -261,6 +261,7 @@ export class GraphicsView {
     on("object-moved", (r, o, te) => world.objectMoved(r, o, te));
     on("object-removed", (r, o) => world.objectRemoved(r, o));
     on("avatar-appearance", (id) => world.applyAppearance(id));
+    on("hover-height", () => world.applyHover());
     on("avatar-animation", (id) => world.applyAnimations(id));
     on("names", () => world.refreshNames());
     on("sun", (dir) => {

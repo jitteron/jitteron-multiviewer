@@ -205,17 +205,22 @@ dialog.dlg-wide { width: min(780px, calc(100vw - 24px)); }
 #s-top .who #s-place:not(:empty)::before { content: "· "; }
 button.gfx.on { background: var(--accent); color: var(--accent-ink); border-color: transparent; font-weight: 600; }
 #s-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; min-height: 0; }
-#center { position: relative; min-width: 0; min-height: 0; background: #070d18; overflow: hidden; }
-#view-host { position: absolute; inset: 0; }
+#center { --dock-h: 40px; position: relative; min-width: 0; min-height: 0; background: #070d18; overflow: hidden; }
+#view-host { position: absolute; inset: 0 0 var(--dock-h); }
+#hover-bar { position: absolute; left: 0; right: 0; bottom: 0; height: var(--dock-h); box-sizing: border-box; z-index: 3; display: flex; align-items: center; gap: 10px; padding: 0 12px; background: var(--panel-solid); border-top: 1px solid var(--border); font-size: 13px; }
+#hover-bar label { white-space: nowrap; }
+#hover-range { flex: 1; min-width: 60px; }
+#hover-num { width: 5.5em; flex: none; padding: 3px 6px; }
+#hover-reset { padding: 3px 10px; font-size: 12px; }
 #view-host canvas.view { width: 100%; height: 100%; display: block; outline: none; }
 #center:not(.rendered) #view-host { display: none; }
 .banner { position: absolute; left: 12px; right: 12px; top: 12px; z-index: 3; background: var(--panel); border: 1px solid var(--border); border-radius: var(--radius); padding: 8px 12px; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
 
-#headless { position: absolute; inset: 0; display: flex; align-items: flex-start; gap: 16px; padding: 16px; overflow: auto; }
+#headless { position: absolute; inset: 0 0 var(--dock-h); display: flex; align-items: flex-start; gap: 16px; padding: 16px; overflow: auto; }
 #minimap-wrap { flex: 0 0 auto; width: min(60vh, 50%); aspect-ratio: 1; }
 #minimap-wrap canvas { width: 100%; height: 100%; border-radius: 12px; border: 1px solid var(--border); display: block; background: #0d1626; }
 .headless-side { display: grid; gap: 14px; align-content: start; min-width: 220px; }
-#center.rendered #headless { inset: auto 10px 10px auto; padding: 0; overflow: visible; pointer-events: none; }
+#center.rendered #headless { inset: auto 10px calc(var(--dock-h) + 10px) auto; padding: 0; overflow: visible; pointer-events: none; }
 /* in 3D the mini-map is off unless Ctrl+Shift+M asks for it */
 #center.rendered #minimap-wrap { width: 170px; pointer-events: auto; opacity: 0.92; }
 #center.rendered #minimap-wrap:not(.in-3d) { display: none; }

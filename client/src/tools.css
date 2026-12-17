@@ -40,7 +40,7 @@
 a.button { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; color: inherit; background: rgba(148, 163, 184, 0.14); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
 a.button:hover { background: rgba(148, 163, 184, 0.24); }
 
-#stand-stop { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; z-index: 4; }
+#stand-stop { position: absolute; left: 50%; bottom: calc(var(--dock-h) + 20px); transform: translateX(-50%); display: flex; gap: 8px; z-index: 4; }
 #stand-stop button { padding: 8px 22px; font-size: 15px; }
 #stand-stop button[hidden] { display: none; }
 

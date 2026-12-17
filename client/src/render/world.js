@@ -1483,16 +1483,28 @@ export class WorldRenderer {
     const table = this.character.shapes;
     const i = table ? table.transmitted.indexOf(11000) : -1;
     if (i >= 0 && app.params && i < app.params.length) app.paramVersion = app.params[i]; // range 0..255 = one step per byte
-    e.rig.setShape(app.params?.length ? Uint8Array.from(app.params) : null, app.hover || 0);
+    e.rig.setShape(app.params?.length ? Uint8Array.from(app.params) : null, this.hoverOf(fullId));
     e.rig.setBakes(app.bakes, (name, id) => this.agent.bakeUrl?.(fullId, name, id) || null);
+  }
+
+  /** An avatar's hover height; our own is the one on the slider, which the grid's answer may lag behind. */
+  hoverOf(fullId) {
+    return (fullId === this.agent.agentId ? this.agent.currentHover : this.agent.appearances?.get(fullId)?.hover) || 0;
+  }
+
+  /** Our own hover height changed. */
+  applyHover() {
+    const rig = this.avatarEntry(this.agent.agentId)?.rig;
+    if (!rig) return;
+    rig.hover = this.hoverOf(this.agent.agentId);
+    rig.place();
   }
 
   /** Local shape preview for one avatar (does not change what others see). */
   previewShape(fullId, bytes) {
     const e = this.avatarEntry(fullId);
     if (!e) return false;
-    const app = this.agent.appearances?.get(fullId);
-    e.rig.setShape(bytes, app?.hover || 0);
+    e.rig.setShape(bytes, this.hoverOf(fullId));
     return true;
   }
 

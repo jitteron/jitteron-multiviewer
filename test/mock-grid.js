@@ -188,7 +188,7 @@ const server = http.createServer(async (req, res) => {
     seen.push("seed");
     res.writeHead(200, { "Content-Type": "application/llsd+xml" });
     const base = `http://127.0.0.1:${HTTP_PORT}`;
-    return res.end(toXML({ EventQueueGet: `${base}/eq`, ViewerAsset: `${base}/asset`, FetchInventoryDescendents2: `${base}/fetchinv`, FetchInventory2: `${base}/fetchitems`, UpdateAvatarAppearance: `${base}/appearance`, UpdateNotecardAgentInventory: `${base}/notecard`, UpdateScriptAgent: `${base}/script`, NewFileAgentInventory: `${base}/newfile` }));
+    return res.end(toXML({ EventQueueGet: `${base}/eq`, ViewerAsset: `${base}/asset`, FetchInventoryDescendents2: `${base}/fetchinv`, FetchInventory2: `${base}/fetchitems`, UpdateAvatarAppearance: `${base}/appearance`, AgentPreferences: `${base}/prefs`, UpdateNotecardAgentInventory: `${base}/notecard`, UpdateScriptAgent: `${base}/script`, NewFileAgentInventory: `${base}/newfile` }));
   }
   // texture uploads (the MCP interface's upload_begin / upload_inline): the body must be a J2K codestream
   if (req.url === "/newfile") {
@@ -233,6 +233,11 @@ const server = http.createServer(async (req, res) => {
     const ids = [...body.matchAll(/<key>item_id<\/key><(?:uuid|string)>([^<]+)<\/(?:uuid|string)>/g)].map((m) => m[1]);
     res.writeHead(200, { "Content-Type": "application/llsd+xml" });
     return res.end(toXML({ agent_id: AGENT, items: INV_ITEMS.filter((i) => ids.includes(i.item_id)) }));
+  }
+  if (req.url.startsWith("/prefs")) {
+    log("hover height", body.match(/<real>([^<]+)/)?.[1]);
+    res.writeHead(200, { "Content-Type": "application/llsd+xml" });
+    return res.end(toXML({ success: true }));
   }
   if (req.url.startsWith("/appearance")) {
     seen.push("appearance");

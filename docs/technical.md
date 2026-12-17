@@ -95,6 +95,8 @@ Without graphics, the main pane shows:
 - the region, parcel, position, state, **balance** and number of avatars nearby
 - a **move pad**
 
+**Hover height** is along the bottom of the main pane, with and without 3D: it moves the avatar up to 2 m up or down, for everyone to see, like Firestorm's slider. It is kept for each account and sent again at login and in every new region. Until you set it here, the height set in another viewer is left alone.
+
 **3D off / 3D on** in the main pane turns graphics on for the selected account. Only one account has them at a time. While another account has them, a banner offers **Show it** (go to that account) or **Move here** (move the 3D view to this account). The 3D view stops drawing while you look at a different account.
 
 With 3D graphics you also get everything the viewer's 3D view has: HUD attachments (touch, drag), mouselook, scripts that take the mouse button, the right-click menu for objects, avatars and land (touch, sit, inspect, detach, debug info), and Firestorm's keys and menu shortcuts.

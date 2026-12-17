@@ -133,6 +133,7 @@ export class Session extends Emitter {
     this.setStatus("connecting", "Logging in…");
     const agent = new Agent();
     agent.drawDistance = this.host.settings.botDrawDistance;
+    agent.hoverHeight = acc.hoverHeight ?? null;
     agent.rlvEnabled = !!acc.rlv; // RLV for this account, from this login
     agent.on("status", (s) => this.state === "connecting" && this.setStatus("connecting", s));
     let data;
@@ -221,6 +222,8 @@ export class Session extends Emitter {
     });
     a.on("region-changed", change("place"));
     a.on("region-info", change("place"));
+    a.on("caps", (r) => r === a.region && this.emit("change", "place"));
+    a.on("avatar-appearance", (id) => id === a.agentId && this.emit("change", "place")); // its hover height
     a.on("self-moved", () => {
       this.headlessCamera();
       this.emit("change", "place");
@@ -355,6 +358,19 @@ export class Session extends Emitter {
     const at = [Math.cos(yaw), Math.sin(yaw), 0];
     const p = a.position || [128, 128, 30];
     a.camera = { center: [p[0] - at[0] * 3, p[1] - at[1] * 3, p[2] + 1.5], at, left: [-at[1], at[0], 0], up: [0, 0, 1] };
+  }
+
+  /** The hover height was chosen: show it to everyone and keep it for this account's next logins. */
+  async saveHoverHeight(z) {
+    const a = this.agent;
+    if (!a || !this.online) return;
+    this.account.hoverHeight = a.setHoverHeight(z);
+    this.host.saveAccount(this.account);
+    try {
+      await a.sendHoverHeight();
+    } catch (e) {
+      this.system(`Hover height could not be changed: ${e.message}`);
+    }
   }
 
   onIM(im) {
