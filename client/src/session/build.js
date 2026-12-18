@@ -60,7 +60,7 @@ export class Builder {
     const raw = volumeParamsToRaw(vp);
     const p = [position[0], position[1], position[2] + 0.25];
     this.circuit(region).send("ObjectAdd", {
-      AgentData: { ...this.ad(), GroupID: NULL_UUID },
+      AgentData: { ...this.ad(), GroupID: this.agent.activeGroup?.id || NULL_UUID }, // the active group, as the desktop viewer sends it
       ObjectData: {
         PCode: 9, Material: 3, AddFlags: 0x2 /* create selected */, ...raw,
         BypassRaycast: 1, RayStart: p, RayEnd: p, RayTargetID: NULL_UUID, RayEndIsIntersection: 0,
@@ -159,7 +159,7 @@ export class Builder {
   }
 
   duplicate(region, localIds, offset = [0, 0, 0.5]) {
-    this.circuit(region).send("ObjectDuplicate", { AgentData: { ...this.ad(), GroupID: NULL_UUID }, SharedData: { Offset: offset, DuplicateFlags: 0x2 }, ObjectData: localIds.map((ObjectLocalID) => ({ ObjectLocalID })) }, true);
+    this.circuit(region).send("ObjectDuplicate", { AgentData: { ...this.ad(), GroupID: this.agent.activeGroup?.id || NULL_UUID }, SharedData: { Offset: offset, DuplicateFlags: 0x2 }, ObjectData: localIds.map((ObjectLocalID) => ({ ObjectLocalID })) }, true);
   }
 
   /** Link: the first id becomes the root (the last object you selected, as in the desktop viewer). */

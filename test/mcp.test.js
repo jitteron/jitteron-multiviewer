@@ -675,6 +675,53 @@ test("upload_begin gives a one-use URL; a second send, a wrong id and too little
   assert.match(bad.text, /Unknown option "kind"/);
 });
 
+test("texture uploads use the account's own price from its login benefits (L$0 for some accounts)", async () => {
+  const a = uploadAgent();
+  a.benefits = { texture_upload_cost: 0, animation_upload_cost: 0 };
+  const s = account({ mcp: true }, a);
+  const ctx = context([s], { toTexture: fakeTexture });
+  const b = await call(ctx, "upload_begin", { name: "Free" });
+  assert.equal(b.data.fee, "L$0", "the account's price, not the region's flat L$10");
+  const r = await call(ctx, "upload_inline", { name: "Free", base64: Buffer.from([1, 2, 3]).toString("base64") });
+  assert.equal(r.data.state, "done", r.text);
+  assert.equal(r.data.result.fee, "L$0");
+  const [, , body] = a.calls.find((c) => c[0] === "upload");
+  assert.equal(body.expected_upload_cost.v, 0, "the benefit price, not the region's flat L$10");
+});
+
+test("a refused upload fee is retried with the other prices the grid may want; nothing is charged twice", async () => {
+  const a = uploadAgent();
+  const offered = [];
+  a.transfers.upload = async (cap, body) => {
+    offered.push(body.expected_upload_cost.v);
+    if (body.expected_upload_cost.v !== 0) throw new Error("The server expects a different upload fee");
+    return { state: "complete", new_asset: "ffffffff-0000-0000-0000-000000000006", new_inventory_item: "ffffffff-0000-0000-0000-000000000007" };
+  };
+  const s = account({ mcp: true }, a);
+  const ctx = context([s], { toTexture: fakeTexture });
+  const r = await call(ctx, "upload_inline", { name: "Retry", base64: Buffer.from([1, 2, 3]).toString("base64") });
+  assert.equal(r.data.state, "done", r.text);
+  assert.deepEqual(offered, [10, 0], "L$10 refused, then L$0 taken");
+  assert.equal(r.data.result.fee, "L$0");
+  // a grid that refuses every fee: a clear error, and other refusals are not retried
+  a.transfers.upload = async (cap, body) => {
+    offered.push(body.expected_upload_cost.v);
+    throw new Error("The server expects a different upload fee");
+  };
+  const no = await call(ctx, "upload_inline", { name: "No", base64: Buffer.from([1]).toString("base64") });
+  assert.equal(no.isError, true);
+  assert.match(no.text, /refused every upload fee tried \(L\$10, L\$0\).*Nothing was charged/);
+  offered.length = 0;
+  a.transfers.upload = async (cap, body) => {
+    offered.push(body.expected_upload_cost.v);
+    throw new Error("Upload refused: inventory full");
+  };
+  const other = await call(ctx, "upload_inline", { name: "Full", base64: Buffer.from([1]).toString("base64") });
+  assert.equal(other.isError, true);
+  assert.match(other.text, /inventory full/);
+  assert.deepEqual(offered, [10], "only fee refusals are retried");
+});
+
 // a grid that quotes a mesh's fee, then takes the model at the uploader URL
 function meshAgent(fee = 12) {
   const a = uploadAgent();

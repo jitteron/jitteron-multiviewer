@@ -10,7 +10,7 @@ import {
   PROFILE_FLAG, WANT_TO, SKILLS, CLASSIFIED_CATEGORIES, MIN_CLASSIFIED_PRICE, ageOf, readClassifiedFlags,
 } from "../session/directory.js";
 import { ASSET } from "../session/inventory.js";
-import { uploadPrice } from "../session/upload-price.js";
+import { uploadFee, sendWithFee } from "../session/upload-price.js";
 
 /** Second Life's limits; OpenSimulator grids may allow more picks. */
 export const MAX_PICKS = 10;
@@ -560,12 +560,13 @@ export async function uploadImage(agent, file, slot, say = () => {}) {
     say("");
     return String(res.new_asset);
   }
-  const price = (await uploadPrice(agent).catch(() => null)) ?? 0;
+  const size = { width: tex.width, height: tex.height };
+  const price = (await uploadFee(agent, "texture", size).catch(() => null)) ?? 0;
   if (price > 0 && !(await confirmBox(`Uploading a picture costs L$${price}. Go on?`, { ok: `Pay L$${price}`, danger: false }))) return say(""), null;
   say("Uploading…");
   const inv = agent.inventory;
   const folder = [...(inv?.folders.values() || [])].find((f) => f.type === 0 && !f.library && f.parent === inv.root)?.id || inv?.root;
-  const res = await agent.transfers.upload("NewFileAgentInventory", {
+  const { res } = await sendWithFee(agent, "texture", size, (fee) => agent.transfers.upload("NewFileAgentInventory", {
     folder_id: LLSD.uuid(folder),
     asset_type: "texture",
     inventory_type: "texture",
@@ -574,8 +575,8 @@ export async function uploadImage(agent, file, slot, say = () => {}) {
     everyone_mask: LLSD.int(0),
     group_mask: LLSD.int(0),
     next_owner_mask: LLSD.int(PERM.MOVE | PERM.COPY | PERM.TRANSFER),
-    expected_upload_cost: LLSD.int(price),
-  }, tex.bytes);
+    expected_upload_cost: LLSD.int(fee),
+  }, tex.bytes), { first: price, max: price });
   if (!res.new_asset) throw new Error("The grid did not return the picture's id.");
   agent.requestBalance?.();
   say("");

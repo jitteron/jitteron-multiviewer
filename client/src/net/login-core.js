@@ -252,6 +252,8 @@ export async function loginToSimulator(opts, deps) {
       "tutorial_setting",
       "display_names",
       "event_notifications",
+      // the account's own prices and limits (upload fees differ by account)
+      "account_level_benefits",
     ],
   };
   if (deps.platformCode) params.platform = deps.platformCode;

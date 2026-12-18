@@ -757,13 +757,20 @@ export class Inventory {
     const it = this.resolve(raw);
     const p = this.agent.position || [128, 128, 30];
     const yaw = this.agent.bodyYaw || 0;
-    const fwd = position ? [position[0], position[1]] : [p[0] + Math.cos(yaw) * 2, p[1] + Math.sin(yaw) * 2];
-    const z = position ? position[2] : p[2];
+    // The point the object goes to: the one asked for, else 2 m in front of the avatar.
+    // It is sent as the end of a zero-length ray marked as the intersection (as
+    // ObjectAdd does), so the simulator puts the object there instead of looking
+    // for a surface along a short ray: that search fails ("failed to calculate rez
+    // position") where the ray meets nothing, as on platforms high above the ground.
+    const at = position ? [position[0], position[1], position[2]] : [p[0] + Math.cos(yaw) * 2, p[1] + Math.sin(yaw) * 2, p[2]];
+    // The active group goes with it, as the desktop viewer sends it: land that only
+    // lets its group build refuses an object rezzed with no group ("the owner of this
+    // land does not allow it"), and the object is set to that group.
     (region || this.agent.region)?.circuit.send("RezObject", {
-      AgentData: { ...this.ad(), GroupID: NULL_UUID },
+      AgentData: { ...this.ad(), GroupID: this.agent.activeGroup?.id || NULL_UUID },
       RezData: {
-        FromTaskID: NULL_UUID, BypassRaycast: 1, RayStart: [fwd[0], fwd[1], z + 1], RayEnd: [fwd[0], fwd[1], position ? z : z - 1],
-        RayTargetID: NULL_UUID, RayEndIsIntersection: false, RezSelected: false, RemoveItem: !(it.ownerMask & PERM_COPY),
+        FromTaskID: NULL_UUID, BypassRaycast: 1, RayStart: at, RayEnd: at,
+        RayTargetID: NULL_UUID, RayEndIsIntersection: true, RezSelected: false, RemoveItem: !(it.ownerMask & PERM_COPY),
         ItemFlags: it.flags, GroupMask: it.groupMask, EveryoneMask: it.everyoneMask, NextOwnerMask: it.nextOwnerMask,
       },
       InventoryData: {

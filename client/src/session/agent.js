@@ -255,6 +255,9 @@ export class Agent extends Emitter {
     for (const b of data["buddy-list"] || []) this.friends.set(b.buddy_id, { id: b.buddy_id, online: false, rightsGiven: b.buddy_rights_given, rightsHas: b.buddy_rights_has });
     this.inventorySkeleton = data["inventory-skeleton"] || [];
     this.mfaHash = data.mfa_hash;
+    // per-account prices (texture_upload_cost, animation_upload_cost, …): what the grid charges this account
+    const benefits = Array.isArray(data.account_level_benefits) ? data.account_level_benefits[0] : data.account_level_benefits;
+    this.benefits = benefits && typeof benefits === "object" ? benefits : null;
     this.appearanceService = data.agent_appearance_service || "";
     this.inventory = new Inventory(this);
     this.ao = new AOEngine(this);

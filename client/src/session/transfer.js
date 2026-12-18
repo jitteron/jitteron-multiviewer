@@ -94,7 +94,12 @@ export class Transfers {
     const cap = this.agent.region?.caps?.[capName];
     if (!cap) throw new Error(`${capName} capability not available`);
     const step1 = await this.agent.caps.llsd(cap, body);
-    if (!step1?.uploader) throw new Error(step1?.message || "Upload refused");
+    if (!step1?.uploader) {
+      const e = step1?.error;
+      const err = new Error(step1?.message || (typeof e === "string" ? e : e?.message) || "Upload refused");
+      err.grid = step1; // the grid's whole answer (uploads.js reads a refused fee from it)
+      throw err;
+    }
     const r = await this.agent.caps.request(step1.uploader, { body: bytes, contentType: "application/octet-stream" });
     const { parseAny } = await import("../net/llsd.js");
     const res = parseAny(r.bytes) || {};

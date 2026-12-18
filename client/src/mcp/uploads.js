@@ -12,7 +12,7 @@
 // minutes: the URL is its own permission. Uploads are
 // kept in the page while it is open.
 import { LLSD, parseAny } from "../net/llsd.js";
-import { uploadPrice } from "../session/upload-price.js";
+import { uploadFee, sendWithFee } from "../session/upload-price.js";
 import { imageToTexture, MAX_SIDE } from "./j2k.js";
 import { gltfToMesh } from "./mesh.js";
 import { toAnimation, HAND_POSES, MAX_PRIORITY, MAX_DURATION } from "./anim.js";
@@ -128,8 +128,9 @@ export class Uploads {
     this.list_ = new Map(); // id -> upload
   }
 
-  price(session) {
-    return session.agent ? uploadPrice(session.agent) : Promise.resolve(null);
+  /** This account's fee for an upload of `type` (its login benefits, else the region's flat price), or null. */
+  price(session, type = "texture", size = null) {
+    return session.agent ? uploadFee(session.agent, type, size) : Promise.resolve(null);
   }
 
   sweep() {
@@ -148,7 +149,7 @@ export class Uploads {
     const nm = String(name || "").trim().slice(0, 63) || { mesh: "Mesh", animation: "Animation" }[type] || "Texture";
     const id = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     // a mesh's fee depends on the model: the grid quotes it when the file arrives
-    const price = FIXED_FEE.has(type) ? await this.price(session).catch(() => null) : null;
+    const price = FIXED_FEE.has(type) ? await this.price(session, type).catch(() => null) : null;
     const u = { id, type, session, name: nm, options: opts, state: "waiting", created: Date.now(), price };
     this.list_.set(id, u);
     return { id, type, name: nm, url: `${this.base()}/${id}`, expiresIn: UPLOAD_TTL, maxBytes: MAX_UPLOAD, price };
@@ -204,13 +205,17 @@ export class Uploads {
     const a = s.agent;
     if (!s.online || !a) throw new Error(`${s.account.username} is not logged in any more.`);
     if (u.type === "mesh") return this.processMesh(u, data);
-    const price = (await this.price(s).catch(() => null)) ?? u.price ?? 0;
-    if (u.type === "animation") return this.processAnimation(u, data, price);
-    if (price > 0 && s.balance !== null && s.balance < price) throw new Error(`The upload costs L$${price} and ${a.fullName} has L$${s.balance}.`);
+    if (u.type === "animation") {
+      const price = (await this.price(s, "animation").catch(() => null)) ?? u.price ?? 0;
+      return this.processAnimation(u, data, price);
+    }
     const tex = await this.toTexture(data, { maxSize: u.options.maxSize || 1024, lossless: u.options.lossless });
+    const size = { width: tex.width, height: tex.height };
+    const quoted = (await this.price(s, "texture", size).catch(() => null)) ?? u.price ?? 0;
+    if (quoted > 0 && s.balance !== null && s.balance < quoted) throw new Error(`The upload costs L$${quoted} and ${a.fullName} has L$${s.balance}.`);
     const folder = await this.folderFor(a.inventory, u.options.folder);
-    s.system(`AI agent: uploading texture "${u.name}" (${tex.width}×${tex.height}${price ? `, L$${price}` : ""})`);
-    const res = await a.transfers.upload("NewFileAgentInventory", {
+    s.system(`AI agent: uploading texture "${u.name}" (${tex.width}×${tex.height}${quoted ? `, L$${quoted}` : ""})`);
+    const { res, fee: price } = await sendWithFee(a, "texture", size, (fee) => a.transfers.upload("NewFileAgentInventory", {
       folder_id: LLSD.uuid(folder),
       asset_type: "texture",
       inventory_type: "texture",
@@ -219,8 +224,8 @@ export class Uploads {
       everyone_mask: LLSD.int(0),
       group_mask: LLSD.int(0),
       next_owner_mask: LLSD.int(PERM.MOVE | PERM.COPY | PERM.TRANSFER),
-      expected_upload_cost: LLSD.int(price || 0),
-    }, tex.bytes);
+      expected_upload_cost: LLSD.int(fee),
+    }, tex.bytes), { first: quoted, balance: s.balance });
     if (!res.new_asset) throw new Error("The grid did not return the new texture's id.");
     a.requestBalance?.();
     if (res.new_inventory_item) a.inventory?.fetchItems?.([String(res.new_inventory_item)]).catch(() => {});
@@ -232,7 +237,7 @@ export class Uploads {
       original: tex.original,
       alpha: tex.alpha,
       j2cBytes: tex.bytes.length,
-      ...(price ? { fee: `L$${price}` } : {}),
+      fee: `L$${price}`,
       use: `Put it on a prim with object_texture {"object": "…", "texture": "${String(res.new_asset)}"}.`,
     };
   }
@@ -326,7 +331,7 @@ export class Uploads {
     const folder = await this.folderFor(a.inventory, u.options.folder, FOLDER_ANIMATION);
     const joints = anim.joints.length;
     s.system(`AI agent: uploading animation "${u.name}" (${anim.format === "bvh" ? "BVH, " : ""}${anim.duration} s, ${joints} joint${joints === 1 ? "" : "s"}${price ? `, L$${price}` : ""})`);
-    const res = await a.transfers.upload("NewFileAgentInventory", {
+    const sent = await sendWithFee(a, "animation", null, (fee) => a.transfers.upload("NewFileAgentInventory", {
       folder_id: LLSD.uuid(folder),
       asset_type: "animatn",
       inventory_type: "animation",
@@ -335,8 +340,10 @@ export class Uploads {
       everyone_mask: LLSD.int(0),
       group_mask: LLSD.int(0),
       next_owner_mask: LLSD.int(PERM.MOVE | PERM.COPY | PERM.TRANSFER),
-      expected_upload_cost: LLSD.int(price || 0),
-    }, anim.anim);
+      expected_upload_cost: LLSD.int(fee),
+    }, anim.anim), { first: price, balance: s.balance });
+    const res = sent.res;
+    price = sent.fee;
     if (!res.new_asset) throw new Error("The grid did not return the new animation's id.");
     a.requestBalance?.();
     const item = res.new_inventory_item ? String(res.new_inventory_item) : null;
@@ -347,7 +354,7 @@ export class Uploads {
       ...(item ? { itemId: item } : {}),
       ...about,
       animBytes: bytes.length,
-      ...(price ? { fee: `L$${price}` } : {}),
+      fee: `L$${price}`,
       use: `It is in the account's Animations folder. To play it, put it in a prim with object_content_add${item ? ` {"item": "${item}"}` : ""} and a script (object_script) that asks permission and starts it: llRequestPermissions(avatar, PERMISSION_TRIGGER_ANIMATION), then llStartAnimation("${u.name}") — for example when someone sits on the prim.`,
     };
   }
