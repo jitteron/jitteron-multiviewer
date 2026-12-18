@@ -13,6 +13,7 @@
 import { PCODE_AVATAR, PCODE_PRIM, ownedBy } from "../world/objects.js";
 import { ASSET, itemKind } from "../session/inventory.js";
 import { PRIM_TYPES } from "../session/build.js";
+import { BLANK_MATERIAL, PBR_TEXTURES, editOverride, describeOverride, overrideToJson } from "../render/gltf-materials.js";
 import { sameName } from "../multi/accounts.js";
 import { GUIDE, guideSection } from "./guide.js";
 import { UPLOAD_TYPES, DEFAULT_MAX_MESH_FEE } from "./uploads.js";
@@ -295,6 +296,37 @@ function applyFace(f, x) {
   if (x.glow !== undefined) f.glow = unit(x.glow);
 }
 
+const PBR_TEXTURE = { type: "string", description: 'A texture asset id; "none" for no texture; "default" for the material\'s own.' };
+const PBR_PROPS = {
+  material: { type: "string", description: 'A PBR material asset id (inventory_list gives a material\'s assetId), "blank" for an empty material, or "none" to take the PBR material off.' },
+  baseColorTexture: PBR_TEXTURE,
+  normalTexture: PBR_TEXTURE,
+  metallicRoughnessTexture: { ...PBR_TEXTURE, description: PBR_TEXTURE.description + " Occlusion in red, roughness in green, metallic in blue." },
+  emissiveTexture: PBR_TEXTURE,
+  baseColor: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "[r, g, b], 0..1: the tint." },
+  alpha: { type: "number", description: "0 clear .. 1 solid; shows with alphaMode blend." },
+  alphaMode: { type: "string", enum: ["opaque", "blend", "mask"] },
+  alphaCutoff: { type: "number", description: "0..1, for alphaMode mask." },
+  metallic: { type: "number", description: "0..1." },
+  roughness: { type: "number", description: "0..1." },
+  emissiveColor: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "[r, g, b], 0..1: the glow's tint ([1, 1, 1] shows an emissive texture as it is)." },
+  doubleSided: { type: "boolean" },
+  repeats: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2, description: "[u, v], for all four textures." },
+  offset: { type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 },
+  rotation: { type: "number", description: "Degrees." },
+};
+const PBR_KEYS = Object.keys(PBR_PROPS);
+const PBR_EDITS = PBR_KEYS.filter((k) => k !== "material");
+
+function checkPbrSpec(x) {
+  if (x.face !== undefined && !(Number.isInteger(Number(x.face)) && Number(x.face) >= -1 && Number(x.face) <= 7)) fail("A face is 0..7 (-1 for all).");
+  if (x.material !== undefined && !UUID.test(String(x.material)) && !["blank", "none"].includes(String(x.material).toLowerCase())) fail('material is a material asset id (a UUID), "blank" or "none".');
+  for (const k of Object.keys(PBR_TEXTURES)) {
+    if (x[k] !== undefined && !UUID.test(String(x[k])) && !["none", "default"].includes(String(x[k]).toLowerCase())) fail(`${k} is a texture asset id (a UUID), "none" or "default".`);
+  }
+  if (String(x.material ?? "").toLowerCase() === "none" && PBR_EDITS.some((k) => x[k] !== undefined)) fail('material "none" takes the PBR material off: it goes with no other setting.');
+}
+
 // ---------------------------------------------------------------------------
 // object contents
 // ---------------------------------------------------------------------------
@@ -469,7 +501,7 @@ async function look(a, ctx) {
 // inventory
 // ---------------------------------------------------------------------------
 function itemView(it) {
-  return { id: it.id, name: it.name, kind: itemKind(it), ...(it.created > 0 ? { acquired: new Date(it.created * 1000).toISOString() } : {}), ...(it.assetId && it.assetId !== NULL_UUID && it.type === ASSET.TEXTURE ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0) };
+  return { id: it.id, name: it.name, kind: itemKind(it), ...(it.created > 0 ? { acquired: new Date(it.created * 1000).toISOString() } : {}), ...(it.assetId && it.assetId !== NULL_UUID && (it.type === ASSET.TEXTURE || it.type === ASSET.MATERIAL) ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0) };
 }
 
 async function folderByPath(inv, path) {
@@ -594,7 +626,7 @@ export const TOOLS = [
   {
     name: "object_get",
     title: "One object in full",
-    description: "One object: name, description, owner, creator, whether this account may modify it, position, rotation, size, its prims (link numbers, local ids, names where known, offset and rotation relative to the root, sizes) and, per face, the texture, colour and repeats. Asks the grid for the name and permissions.",
+    description: "One object: name, description, owner, creator, whether this account may modify it, position, rotation, size, its prims (link numbers, local ids, names where known, offset and rotation relative to the root, sizes) and, per face, the texture, colour and repeats, and its PBR material when it has one (`material`, with what is set on top of it in `pbr`). Asks the grid for the name and permissions.",
     inputSchema: obj({ account: S.account, object: S.object, prims: { type: "boolean", description: "List the link set's prims and their faces (default true)." } }, ["object"]),
     readOnly: true,
     async run(a, ctx) {
@@ -605,7 +637,11 @@ export const TOOLS = [
       if (root.pcode === PCODE_AVATAR) return { avatar: ag.nameOf(root.fullId), id: root.fullId, position: v2(root.position), note: "That is an avatar (or something it wears)." };
       const p = await objectProperties(ag, region, root);
       const faces = (x) =>
-        (x.textureEntry?.faces || []).slice(0, 8).map((f, i) => ({ face: i, texture: f.textureId, color: v2(f.color), repeats: [r2(f.repeatU), r2(f.repeatV)], ...(f.fullbright ? { fullbright: true } : {}), ...(f.glow ? { glow: r2(f.glow) } : {}) }));
+        (x.textureEntry?.faces || []).slice(0, 8).map((f, i) => {
+          const material = x.extra?.renderMaterials?.find((m) => m.face === i)?.id;
+          const pbr = material ? describeOverride(x.gltfOverrides?.get(i)) : null;
+          return { face: i, texture: f.textureId, color: v2(f.color), repeats: [r2(f.repeatU), r2(f.repeatV)], ...(f.fullbright ? { fullbright: true } : {}), ...(f.glow ? { glow: r2(f.glow) } : {}), ...(material ? { material: material === BLANK_MATERIAL ? "blank" : material } : {}), ...(pbr ? { pbr } : {}) };
+        });
       const out = {
         id: root.fullId,
         localId: root.localId,
@@ -910,6 +946,99 @@ export const TOOLS = [
       const name = p?.name ? `"${p.name}"` : root.fullId;
       note(s, `retextured ${name}${a.wholeSet ? " (every prim)" : targets[0] !== root ? ` (prim ${primsOf(region, root).indexOf(targets[0]) + 1})` : ""}${which === "all" ? "" : ` face${which.length > 1 ? "s" : ""} ${which.join(", ")}`}`);
       return { account: accountName(s), object: root.fullId, prims: targets.map((o) => o.localId), faces: which, next: "look at it to check." };
+    },
+  },
+  {
+    name: "object_material",
+    title: "PBR material of an object's faces",
+    description: "Set the PBR (glTF) material of faces of a prim the account may modify, as the build tool's PBR tab: the four textures `baseColorTexture`, `normalTexture`, `metallicRoughnessTexture` and `emissiveTexture` (texture asset ids, e.g. from an upload; \"none\" for no texture, \"default\" for the material's own), `baseColor` [r, g, b], `alpha`, `alphaMode` (opaque, blend, mask), `alphaCutoff`, `metallic`, `roughness`, `emissiveColor` [r, g, b], `doubleSided`, and `repeats`, `offset`, `rotation` (degrees) for all four textures. Only what is given changes. A face without a PBR material gets an empty one first. `material` puts a material asset on the face (\"blank\" for an empty one) and starts from it; `material: \"none\"` takes the PBR material off, and the face shows its ordinary texture (object_texture) again. A face with a PBR material shows it instead of its ordinary texture and colour. `face`, `faces`, `link` and `wholeSet` as in object_texture. object_get shows what a face has.",
+    inputSchema: obj({
+      account: S.account, object: S.object, link: S.link, wholeSet: { type: "boolean", description: "Every prim of the link set." },
+      face: { type: "integer", description: "0..7; left out or -1: every face." },
+      ...PBR_PROPS,
+      faces: { type: "array", maxItems: 8, items: { type: "object", properties: { face: { type: "integer" }, ...PBR_PROPS }, required: ["face"], additionalProperties: false }, description: "Per-face settings: [{face, baseColorTexture, normalTexture, metallic, …}]." },
+    }, ["object"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const { region, obj: hit } = findObject(ag, a.object);
+      const root = rootOf(region, hit);
+      if (root.pcode === PCODE_AVATAR) fail("That is an avatar or something it wears.");
+      const targets = a.wholeSet ? primsOf(region, root) : [pickPrim(region, root, a.link, hit)];
+      const face = a.face === undefined ? -1 : Number(a.face);
+      if (face > 7 || face < -1) fail("A face is 0..7 (-1 for all).");
+      const hasTop = PBR_KEYS.some((k) => a[k] !== undefined);
+      const specs = [...(hasTop ? [{ ...a, face }] : []), ...(Array.isArray(a.faces) ? a.faces : [])];
+      if (!specs.length) fail("Give a texture, material or another setting, at the top level or in faces.");
+      specs.forEach(checkPbrSpec);
+      if (!region.caps?.ModifyMaterialParams) fail("This region does not take PBR materials.");
+      const p = await objectProperties(ag, region, root);
+      if (!mayModify(root, p, ag)) fail(`${accountName(s)} may not modify this object (owner ${ownerName(root, p, ag)}).`);
+      if (!ctx.limit("edit", 60)) fail("At most 60 edits a minute.");
+      // each face's material and whole override after the call: the grid replaces an override, it does not merge
+      const updates = [];
+      for (const o of targets) {
+        const has = new Map((o.extra?.renderMaterials || []).map((m) => [m.face, m.id]));
+        const per = new Map();
+        for (const spec of specs) {
+          const n = spec.face === undefined ? -1 : Number(spec.face);
+          for (let i = 0; i < 8; i++) {
+            if (n >= 0 && n !== i) continue;
+            const st = per.get(i) || { o, face: i, objectId: o.fullId, assetId: undefined, od: o.gltfOverrides?.get(i) || null, named: false };
+            if (n >= 0) st.named = true;
+            if (spec.material !== undefined) {
+              const m = String(spec.material).toLowerCase();
+              st.assetId = m === "none" ? NULL_UUID : m === "blank" ? BLANK_MATERIAL : m;
+              st.od = null;
+            }
+            if (PBR_EDITS.some((k) => spec[k] !== undefined)) {
+              st.od = editOverride(st.od, spec);
+              if (st.assetId === NULL_UUID || (st.assetId === undefined && !has.has(i))) st.assetId = BLANK_MATERIAL;
+            }
+            per.set(i, st);
+          }
+        }
+        for (const st of per.values()) updates.push({ ...st, json: overrideToJson(st.od) });
+      }
+      // "Every face" asks for all eight; where the grid refuses the lot over faces the prim lacks, the faces go one by one.
+      let done = updates;
+      try {
+        await ag.builder.modifyMaterials(region, updates);
+      } catch (e) {
+        if (updates.length < 2 || updates.every((u) => u.named)) fail(`The PBR material could not be set: ${e.message}.`);
+        done = [];
+        for (const u of updates) {
+          try {
+            await ag.builder.modifyMaterials(region, [u]);
+            done.push(u);
+          } catch {
+            if (u.named) fail(`The PBR material of face ${u.face} could not be set: ${e.message}.`);
+          }
+        }
+        if (!done.length) fail(`The PBR material could not be set: ${e.message}.`);
+      }
+      // what the next call builds on, until the grid's own update arrives
+      for (const o of targets) {
+        const mine = done.filter((u) => u.o === o);
+        if (!mine.length) continue;
+        const mats = new Map((o.extra?.renderMaterials || []).map((m) => [m.face, m.id]));
+        const ods = new Map(o.gltfOverrides || []);
+        for (const u of mine) {
+          if (u.assetId === NULL_UUID) mats.delete(u.face);
+          else if (u.assetId) mats.set(u.face, u.assetId);
+          if (u.od && u.json) ods.set(u.face, u.od);
+          else ods.delete(u.face);
+        }
+        o.extra = { ...(o.extra || {}), renderMaterials: [...mats].map(([f, id]) => ({ face: f, id })) };
+        if (ag.applyGltfOverride) ag.applyGltfOverride(region, o.localId, ods);
+        else o.gltfOverrides = ods;
+      }
+      const all = specs.some((x) => x.face === undefined || Number(x.face) < 0);
+      const which = all ? "all" : [...new Set(done.map((u) => u.face))].sort((x, y) => x - y);
+      const name = p?.name ? `"${p.name}"` : root.fullId;
+      const off = done.every((u) => u.assetId === NULL_UUID);
+      note(s, `${off ? "took the PBR material off" : "set the PBR material of"} ${name}${a.wholeSet ? " (every prim)" : targets[0] !== root ? ` (prim ${primsOf(region, root).indexOf(targets[0]) + 1})` : ""}${which === "all" ? "" : ` face${which.length > 1 ? "s" : ""} ${which.join(", ")}`}`);
+      return { account: accountName(s), object: root.fullId, prims: targets.map((o) => o.localId), faces: which, next: "look at it to check; object_get shows each face's material." };
     },
   },
   {

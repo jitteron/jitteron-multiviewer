@@ -119,6 +119,21 @@ export class Builder {
     this.circuit(region).send("ObjectImage", { AgentData: this.ad(), ObjectData: [{ ObjectLocalID: localId, MediaURL: new Uint8Array(0), TextureEntry: encodeTextureEntry(faces, numFaces) }] }, true);
   }
 
+  /**
+   * glTF (PBR) materials, face by face, through the region's ModifyMaterialParams
+   * capability, as the desktop viewer's build tool sends them. Each update is
+   * { objectId, face, assetId?, json }: `assetId` puts a material asset on the
+   * face (the null id takes it off); `json` is the face's whole override
+   * (gltf-materials.js overrideToJson; "" for none).
+   */
+  async modifyMaterials(region, updates) {
+    const cap = (region || this.agent.region)?.caps?.ModifyMaterialParams;
+    if (!cap) throw new Error("this region does not take PBR materials");
+    const body = updates.map((u) => ({ object_id: LLSD.uuid(u.objectId), side: LLSD.int(u.face), ...(u.assetId ? { asset_id: LLSD.uuid(u.assetId) } : {}), gltf_json: u.json || "" }));
+    const res = await this.agent.caps.llsd(cap, body);
+    if (res && res.success === false) throw new Error(String(res.message || "the grid refused the material"));
+  }
+
   setFlags(region, localId, { physical, temporary, phantom }) {
     this.circuit(region).send("ObjectFlagUpdate", {
       AgentData: { ...this.ad(), ObjectLocalID: localId, UsePhysics: !!physical, IsTemporary: !!temporary, IsPhantom: !!phantom, CastsShadows: false },

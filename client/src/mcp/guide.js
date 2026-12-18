@@ -68,6 +68,15 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   [{face: 0, texture: ...}, {face: 1, color: [1, 0, 0]}]. A box's faces are
   0 top, 1..4 the sides, 5 bottom. \`wholeSet\` does every prim of a link set.
   \`look\` at it afterwards.
+- \`object_material\` sets a face's PBR material: \`baseColorTexture\`,
+  \`normalTexture\`, \`metallicRoughnessTexture\` (occlusion in red,
+  roughness in green, metallic in blue) and \`emissiveTexture\` are texture
+  asset ids, uploaded as any other texture; with \`baseColor\`, \`alpha\`,
+  \`alphaMode\`, \`metallic\`, \`roughness\`, \`emissiveColor\`,
+  \`doubleSided\`, \`repeats\`, \`offset\` and \`rotation\`. Only what you
+  give changes. A face with a PBR material shows it instead of its ordinary
+  texture and colour; \`material: "none"\` takes it off again.
+  \`object_get\` shows each face's \`material\` and \`pbr\` settings.
 
 ## Meshes
 

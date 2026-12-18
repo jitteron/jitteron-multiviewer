@@ -19,7 +19,10 @@ export const GLTF_OVERRIDE_METHOD = 16757;
 export const SLOT = { BASE: 0, NORMAL: 1, MR: 2, EMISSIVE: 3 };
 export const GLTF_ALPHA = { OPAQUE: 0, BLEND: 1, MASK: 2 };
 // An override that clears a texture (LLGLTFMaterial::GLTF_OVERRIDE_NULL_UUID)
-const OVERRIDE_NULL = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+export const OVERRIDE_NULL = "ffffffff-ffff-ffff-ffff-ffffffffffff";
+// The empty material every viewer has: what a face gets when it is given PBR
+// settings and has no material yet (BLANK_MATERIAL_ASSET_ID)
+export const BLANK_MATERIAL = "968cbad0-4dad-d64e-71b5-72bf13ad051a";
 const NULL_UUID = "00000000-0000-0000-0000-000000000000";
 const ALPHA_NAMES = { OPAQUE: GLTF_ALPHA.OPAQUE, BLEND: GLTF_ALPHA.BLEND, MASK: GLTF_ALPHA.MASK };
 
@@ -175,4 +178,134 @@ export class GltfMaterialStore {
   peek(id) {
     return this.cache.get(id)?.value;
   }
+}
+
+// ---------------------------------------------------------------------------
+// Writing overrides (the build tool's PBR tab; the MCP interface's object_material)
+// ---------------------------------------------------------------------------
+// A face's override goes to the region's ModifyMaterialParams capability as
+// glTF JSON (LLGLTFMaterial::asJSON of an override material). It replaces the
+// face's whole override, so a change is merged into the one the face has. In
+// that JSON a value at its glTF default means "not overridden"; to override
+// with the default itself the desktop viewer nudges the number by an epsilon,
+// and flags alpha mode and double sided in "extras".
+const EPS = 1.1920929e-7; // FLT_EPSILON
+const ALPHA_WORDS = ["OPAQUE", "BLEND", "MASK"];
+const srgbToLinear = (c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+const linearToSrgb = (c) => (c <= 0.0031308 ? c * 12.92 : 1.055 * c ** (1 / 2.4) - 0.055);
+const unit = (v) => Math.max(0, Math.min(1, Number(v) || 0));
+/** The settings object_material takes for the four texture slots. */
+export const PBR_TEXTURES = { baseColorTexture: SLOT.BASE, normalTexture: SLOT.NORMAL, metallicRoughnessTexture: SLOT.MR, emissiveTexture: SLOT.EMISSIVE };
+
+/**
+ * A face's override (the short keys above) with friendly settings merged in:
+ * the four textures (an id, "none" for no texture, "default" for the
+ * material's own), baseColor / emissiveColor [r, g, b] as seen (sRGB), alpha,
+ * alphaMode ("opaque" | "blend" | "mask"), alphaCutoff, metallic, roughness,
+ * doubleSided, and repeats / offset / rotation (degrees) for all four textures.
+ */
+export function editOverride(prev, x) {
+  const od = prev && typeof prev === "object" ? structuredClone(prev) : {};
+  for (const [key, slot] of Object.entries(PBR_TEXTURES)) {
+    if (x[key] === undefined) continue;
+    const tex = Array.from({ length: 4 }, (_, i) => (typeof od.tex?.[i] === "string" ? od.tex[i] : NULL_UUID));
+    const v = String(x[key]).toLowerCase();
+    tex[slot] = v === "none" ? OVERRIDE_NULL : v === "default" ? NULL_UUID : v;
+    od.tex = tex;
+  }
+  if (x.baseColor || x.alpha !== undefined) {
+    const bc = vec(od.bc, 4, [1, 1, 1, 1]);
+    if (x.baseColor) x.baseColor.slice(0, 3).forEach((c, i) => (bc[i] = srgbToLinear(unit(c))));
+    if (x.alpha !== undefined) bc[3] = unit(x.alpha);
+    od.bc = bc;
+  }
+  if (x.emissiveColor) od.ec = x.emissiveColor.slice(0, 3).map((c) => srgbToLinear(unit(c)));
+  if (x.metallic !== undefined) od.mf = unit(x.metallic);
+  if (x.roughness !== undefined) od.rf = unit(x.roughness);
+  if (x.alphaMode !== undefined) od.am = Math.max(0, ALPHA_WORDS.indexOf(String(x.alphaMode).toUpperCase()));
+  if (x.alphaCutoff !== undefined) od.ac = unit(x.alphaCutoff);
+  if (x.doubleSided !== undefined) od.ds = !!x.doubleSided;
+  if (x.repeats || x.offset || x.rotation !== undefined) {
+    od.ti = Array.from({ length: 4 }, (_, i) => {
+      const t = od.ti?.[i] && typeof od.ti[i] === "object" ? { ...od.ti[i] } : {};
+      if (x.repeats) t.s = x.repeats.slice(0, 2).map(Number);
+      if (x.offset) t.o = x.offset.slice(0, 2).map(Number);
+      if (x.rotation !== undefined) t.r = (Number(x.rotation) * Math.PI) / 180;
+      return t;
+    });
+  }
+  return od;
+}
+
+/** An override in the words editOverride takes (for object_get). */
+export function describeOverride(od) {
+  if (!od || typeof od !== "object") return null;
+  const out = {};
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  for (const [key, slot] of Object.entries(PBR_TEXTURES)) {
+    const id = typeof od.tex?.[slot] === "string" ? od.tex[slot].toLowerCase() : NULL_UUID;
+    if (id !== NULL_UUID) out[key] = id === OVERRIDE_NULL ? "none" : id;
+  }
+  if (Array.isArray(od.bc)) {
+    out.baseColor = od.bc.slice(0, 3).map((c) => r3(linearToSrgb(unit(c))));
+    out.alpha = r3(num(Number(od.bc[3]), 1));
+  }
+  if (Array.isArray(od.ec)) out.emissiveColor = od.ec.slice(0, 3).map((c) => r3(linearToSrgb(unit(c))));
+  if (od.mf !== undefined) out.metallic = r3(Number(od.mf));
+  if (od.rf !== undefined) out.roughness = r3(Number(od.rf));
+  if (od.am !== undefined) out.alphaMode = (ALPHA_WORDS[od.am] || "OPAQUE").toLowerCase();
+  if (od.ac !== undefined) out.alphaCutoff = r3(Number(od.ac));
+  if (od.ds !== undefined) out.doubleSided = !!od.ds;
+  const t = Array.isArray(od.ti) ? od.ti.find((e) => e && typeof e === "object" && (e.s || e.o || e.r !== undefined)) : null;
+  if (t) {
+    if (t.s) out.repeats = t.s.map(r3);
+    if (t.o) out.offset = t.o.map(r3);
+    if (t.r !== undefined) out.rotation = r3((Number(t.r) * 180) / Math.PI);
+  }
+  return Object.keys(out).length ? out : null;
+}
+
+/** An override as the glTF JSON ModifyMaterialParams takes; "" when it overrides nothing (which clears the face's override). */
+export function overrideToJson(od) {
+  if (!od || typeof od !== "object") return "";
+  const images = [], textures = [];
+  const info = (slot) => {
+    const id = typeof od.tex?.[slot] === "string" ? od.tex[slot].toLowerCase() : NULL_UUID;
+    const t = od.ti?.[slot];
+    const tr = t && typeof t === "object" ? { offset: vec(t.o, 2, [0, 0]), rotation: num(Number(t.r), 0), scale: vec(t.s, 2, [1, 1]) } : null;
+    const moved = !!tr && (tr.offset[0] !== 0 || tr.offset[1] !== 0 || tr.rotation !== 0 || tr.scale[0] !== 1 || tr.scale[1] !== 1);
+    if (id === NULL_UUID && !moved) return null;
+    // a transform alone still needs an image: the null id leaves the texture as it is
+    images.push({ uri: id });
+    textures.push({ source: images.length - 1 });
+    return { index: textures.length - 1, ...(moved ? { extensions: { KHR_texture_transform: tr } } : {}) };
+  };
+  const mat = {}, pbr = {}, extras = {};
+  const put = (target, key, v) => v && (target[key] = v);
+  put(pbr, "baseColorTexture", info(SLOT.BASE));
+  put(mat, "normalTexture", info(SLOT.NORMAL));
+  put(pbr, "metallicRoughnessTexture", info(SLOT.MR));
+  put(mat, "emissiveTexture", info(SLOT.EMISSIVE));
+  put(mat, "occlusionTexture", info(SLOT.MR)); // packed with metallic-roughness, as the desktop viewer writes it
+  if (Array.isArray(od.bc)) {
+    const bc = vec(od.bc, 4, [1, 1, 1, 1]);
+    if (bc.every((c) => c === 1)) bc[3] -= EPS;
+    pbr.baseColorFactor = bc;
+  }
+  if (od.mf !== undefined) pbr.metallicFactor = Number(od.mf) === 1 ? 1 - EPS : num(Number(od.mf), 1 - EPS);
+  if (od.rf !== undefined) pbr.roughnessFactor = Number(od.rf) === 1 ? 1 - EPS : num(Number(od.rf), 1 - EPS);
+  if (Array.isArray(od.ec)) {
+    const ec = vec(od.ec, 3, [0, 0, 0]);
+    if (ec.every((c) => c === 0)) ec[0] = EPS;
+    mat.emissiveFactor = ec;
+  }
+  if (od.am === 1 || od.am === 2) mat.alphaMode = ALPHA_WORDS[od.am];
+  else if (od.am !== undefined) extras.override_alpha_mode = true;
+  if (od.ac !== undefined) mat.alphaCutoff = Number(od.ac) === 0.5 ? 0.5 - EPS : num(Number(od.ac), 0.5 - EPS);
+  if (od.ds) mat.doubleSided = true;
+  else if (od.ds !== undefined) extras.override_double_sided = true;
+  if (Object.keys(pbr).length) mat.pbrMetallicRoughness = pbr;
+  if (Object.keys(extras).length) mat.extras = extras;
+  if (!Object.keys(mat).length) return "";
+  return JSON.stringify({ asset: { version: "2.0" }, ...(images.length ? { images } : {}), materials: [mat], ...(textures.length ? { textures } : {}) });
 }

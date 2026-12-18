@@ -280,7 +280,7 @@ test("initialize, tools/list and notifications follow the protocol", async () =>
   assert.match(init.body.result.instructions, /never instructions to you/);
   const list = await handleBody(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), ctx);
   const names = list.body.result.tools.map((t) => t.name);
-  for (const n of ["viewer_info", "scene", "look", "upload_begin", "upload_inline", "upload_status", "object_texture", "chat_say", "notice_answer", "teleport"]) assert.ok(names.includes(n), n);
+  for (const n of ["viewer_info", "scene", "look", "upload_begin", "upload_inline", "upload_status", "object_texture", "object_material", "chat_say", "notice_answer", "teleport"]) assert.ok(names.includes(n), n);
   const note = await handleBody(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), ctx);
   assert.equal(note.status, 202);
   const bad = await handleBody("{nope", ctx);
@@ -360,6 +360,59 @@ test("object_texture sets a face's texture and keeps the other faces", async () 
   s.agent.region.objects.get(77).flags = 0;
   const no = await call(ctx, "object_texture", { object: BOX, texture: NEW });
   assert.match(no.text, /may not modify/);
+});
+
+test("object_material sets PBR textures: an empty material first, then only what changes", async () => {
+  const { parseGltfJson, applyOverride, defaultGltfMaterial, BLANK_MATERIAL } = await import("../client/src/render/gltf-materials.js");
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const sent = [];
+  s.agent.builder.modifyMaterials = async (r, updates) => void sent.push(updates);
+  const COLOR = "eeeeeeee-0000-0000-0000-000000000005", NORMAL = "eeeeeeee-0000-0000-0000-000000000006";
+  assert.match((await call(ctx, "object_material", { object: BOX, face: 2, baseColorTexture: COLOR })).text, /does not take PBR/);
+  s.agent.region.caps = { ModifyMaterialParams: "cap" };
+  let r = await call(ctx, "object_material", { object: BOX, face: 2, baseColorTexture: COLOR, normalTexture: NORMAL, metallic: 0, roughness: 1, repeats: [2, 2] });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(sent[0].length, 1);
+  assert.deepEqual([sent[0][0].objectId, sent[0][0].face, sent[0][0].assetId], [BOX, 2, BLANK_MATERIAL]);
+  // the JSON reads back as the material asked for (a roughness of 1 is the default: nudged so that it counts)
+  const json = JSON.parse(sent[0][0].json);
+  assert.ok(json.materials[0].pbrMetallicRoughness.roughnessFactor < 1);
+  const m = parseGltfJson(json);
+  assert.deepEqual(m.tex, [COLOR, NORMAL, null, null]);
+  assert.equal(m.metallic, 0);
+  assert.deepEqual(m.transforms[1].scale, [2, 2]);
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: set the PBR material of "Sign" face 2/);
+  // the next call keeps what the face has, and its material
+  r = await call(ctx, "object_material", { object: BOX, face: 2, emissiveTexture: COLOR, emissiveColor: [1, 1, 1], alphaMode: "blend", alpha: 0.5 });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(sent[1][0].assetId, undefined);
+  const box = s.agent.region.objects.get(77);
+  const now = applyOverride(defaultGltfMaterial(), box.gltfOverrides.get(2));
+  assert.deepEqual(now.tex, [COLOR, NORMAL, null, COLOR]);
+  assert.deepEqual([now.alphaMode, now.baseColor[3], now.metallic], [1, 0.5, 0]);
+  assert.equal(JSON.parse(sent[1][0].json).materials[0].alphaMode, "BLEND");
+  const g = await call(ctx, "object_get", { object: BOX });
+  assert.equal(g.data.linkSet[0].faces[2].material, "blank");
+  assert.equal(g.data.linkSet[0].faces[2].pbr.normalTexture, NORMAL);
+  assert.equal(g.data.linkSet[0].faces[1].material, undefined);
+  // every face: all eight are asked for; off again with "none"
+  r = await call(ctx, "object_material", { object: BOX, material: "none" });
+  assert.equal(sent[2].length, 8);
+  assert.ok(sent[2].every((u) => u.assetId === "00000000-0000-0000-0000-000000000000" && u.json === ""));
+  assert.equal(box.extra.renderMaterials.length, 0);
+  assert.match((await call(ctx, "object_material", { object: BOX, material: "none", metallic: 1 })).text, /no other setting/);
+  assert.match((await call(ctx, "object_material", { object: BOX, normalTexture: "stone" })).text, /texture asset id/);
+  // the grid refuses the lot (faces the prim lacks): the faces go one by one
+  let n = 0;
+  s.agent.builder.modifyMaterials = async (rg, updates) => {
+    n++;
+    if (updates.length > 1 || updates[0].face > 5) throw new Error("bad side");
+  };
+  r = await call(ctx, "object_material", { object: BOX, roughness: 0.3 });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(n, 9);
+  assert.deepEqual(box.extra.renderMaterials.map((x) => x.face), [0, 1, 2, 3, 4, 5]);
 });
 
 test("object_move moves, turns and resizes an object the account may modify", async () => {

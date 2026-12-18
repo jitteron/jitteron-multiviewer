@@ -132,6 +132,7 @@ Without a token, `GET /mcp` describes the service.
 | `object_move` | Move (`position`, or `by` an offset), turn (`rotation` in degrees) or resize (`size`, one prim) an object the account may modify; the link set moves together; `link` (a link number or a prim's id) picks one prim, whose position and rotation are relative to the root. |
 | `object_delete` | Send an object the account owns to its Trash, or with `take` into its inventory. Marked destructive. |
 | `object_texture` | Texture, repeats, offset, rotation, colour, alpha, fullbright and glow of one face or every face of a prim the account may modify; `faces` gives several faces their own settings in one call, `wholeSet` does every prim of a link set. |
+| `object_material` | The PBR (glTF) material of one face or every face: base colour, normal, metallic-roughness and emissive textures, base colour, alpha and alpha mode, metallic, roughness, emissive colour, double sided, repeats, offset and rotation. Only what is given changes; a face without a material gets an empty one; `material` puts a material asset on, or takes the PBR material off (`"none"`). |
 | `object_edit` | The name and description of an object or of one prim of a link set. |
 | `object_link` | Link objects into one link set; the first (or `root`) becomes the root. |
 | `object_unlink` | Take prims (`links`) out of a link set, or unlink all of them. |
