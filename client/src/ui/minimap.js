@@ -1,4 +1,5 @@
-// Mini-map: terrain shaded by height, water, avatars (coarse locations) and you.
+// Mini-map: terrain shaded by height, water, parcel borders, avatars (coarse locations) and you.
+import { parcelBorders } from "../world/parcels.js";
 export class Minimap {
   constructor(canvas, agent, onClick) {
     this.canvas = canvas;
@@ -71,6 +72,18 @@ export class Minimap {
     if (this.terrain) ctx.drawImage(this.terrain, 0, 0, W, H);
     const toX = (x) => (x / size) * W;
     const toY = (y) => H - (y / size) * H;
+    // parcel borders
+    const lines = parcelBorders(r);
+    if (lines.length) {
+      ctx.beginPath();
+      for (let i = 0; i < lines.length; i += 4) {
+        ctx.moveTo(Math.round(toX(lines[i])) + 0.5, Math.round(toY(lines[i + 1])) + 0.5);
+        ctx.lineTo(Math.round(toX(lines[i + 2])) + 0.5, Math.round(toY(lines[i + 3])) + 0.5);
+      }
+      ctx.lineWidth = 1;
+      ctx.strokeStyle = "rgba(255,214,102,0.7)";
+      ctx.stroke();
+    }
     // other avatars
     ctx.fillStyle = "#4ade80";
     ctx.strokeStyle = "rgba(0,0,0,0.6)";

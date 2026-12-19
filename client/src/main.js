@@ -267,7 +267,8 @@ function placeText(s) {
   if (!s.online || !a?.region) return null;
   if (a.rlv?.hideLocation()) return "(Region hidden)";
   const p = a.position || [0, 0, 0];
-  return `${a.region.name || "…"} (${Math.round(p[0])}, ${Math.round(p[1])}, ${Math.round(p[2])})`;
+  const parcel = a.parcel?.name?.trim();
+  return `${parcel ? parcel + ", " : ""}${a.region.name || "…"} (${Math.round(p[0])}, ${Math.round(p[1])}, ${Math.round(p[2])})`;
 }
 
 function subText(s) {

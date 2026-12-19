@@ -13,6 +13,7 @@ import { decodeLayer, LAYER_LAND, LAYER_LAND_LARGE } from "../world/terrain.js";
 import { parseObjectUpdateBlock, parseCompressedObject, parseTerseUpdate, parseTextureEntry, PCODE_AVATAR, attachmentPointFromState } from "../world/objects.js";
 import { BAKES } from "../avatar/formats.js";
 import { GLTF_OVERRIDE_METHOD, parseOverrideMessage } from "../render/gltf-materials.js";
+import { CELLS, CELL, parcelState, applyOverlay, recordParcel, overlayPieces } from "../world/parcels.js";
 import { Inventory } from "./inventory.js";
 import { AOEngine, ANIM } from "./ao.js";
 import { Directory } from "./directory.js";
@@ -22,6 +23,9 @@ import { Builder, parseObjectProperties } from "./build.js";
 import { Rlv, RLV_POINTS } from "./rlv.js";
 import { VIEWER_CHANNEL, VIEWER_VERSION } from "../net/platform.js";
 import { LLSD } from "../net/llsd.js";
+
+/** The sequence id of our own questions about parcels (the desktop viewer's ids are -10000 to -50000). */
+const PARCEL_SCAN_SEQ = -61000;
 
 /** Hover height goes this far up and down, in metres (the grid's own limit). */
 export const MAX_HOVER = 2;
@@ -517,6 +521,15 @@ export class Agent extends Emitter {
       case "ParcelProperties":
         this.applyParcelProperties(region, b);
         break;
+      case "ParcelOverlay": {
+        // where the region's parcel borders run; sent by the simulator itself
+        const d = b.ParcelData?.[0];
+        if (d) {
+          applyOverlay(region, Number(d.SequenceID), d.Data);
+          this.emit("parcels", region);
+        }
+        break;
+      }
       case "ParcelMediaUpdate": {
         const d = b.DataBlock[0];
         const x = b.DataBlockExtended?.[0];
@@ -1045,12 +1058,73 @@ export class Agent extends Emitter {
   }
 
   /**
-   * ParcelProperties (UDP or the event queue's LLSD). Only the agent's own
-   * parcel matters here: sequence ids below 0 answer selections and hovers.
+   * Learn every parcel of a region (world/parcels.js): one question for each
+   * piece of land the borders enclose, a few at a time, then any square still
+   * unknown. Resolves to true when the whole region is known. An answer is kept
+   * for `maxAgeMs`; a scan under way is joined.
+   */
+  scanParcels(region = this.region, { maxAgeMs = 300_000 } = {}) {
+    if (!region?.circuit || (region.size || 256) !== CELLS * CELL) return Promise.resolve(false);
+    const last = region.parcelScan;
+    if (last && (!last.done || (last.ok && Date.now() - last.at < maxAgeMs))) return last.promise;
+    const scan = { at: Date.now(), done: false, ok: false };
+    region.parcelScan = scan;
+    parcelState(region);
+    if (last) region.parcelCells.fill(-1); // asked again: the land may have been divided or joined
+    const cells = region.parcelCells;
+    const ask = (i) => {
+      const x = (i % CELLS) * CELL, y = Math.floor(i / CELLS) * CELL;
+      region.circuit.send("ParcelPropertiesRequest", {
+        AgentData: { AgentID: this.agentId, SessionID: this.sessionId },
+        ParcelData: { SequenceID: PARCEL_SCAN_SEQ, West: x, South: y, East: x + CELL, North: y + CELL, SnapSelection: false },
+      }, true);
+    };
+    // ask about these squares, and wait until each is known (or the time is up)
+    const round = (list, ms) =>
+      new Promise((resolve) => {
+        const left = () => list.some((i) => cells[i] < 0);
+        if (!left()) return resolve(true);
+        let off = () => {};
+        const done = () => {
+          clearTimeout(timer);
+          off();
+          resolve(!left());
+        };
+        const timer = setTimeout(done, ms);
+        off = this.on("parcel-known", (r) => r === region && !left() && done());
+        list.filter((i) => cells[i] < 0).forEach(ask);
+      });
+    scan.promise = (async () => {
+      const here = () => !!region.circuit && this.regions.get(String(region.handle)) === region;
+      const pieces = overlayPieces(region);
+      for (let i = 0; i < pieces.length && here(); i += 8) await round(pieces.slice(i, i + 8), 4000);
+      let missed = 0;
+      for (let i = 0; i < cells.length && here() && missed < 3; i++) {
+        if (cells[i] >= 0) continue;
+        if (!(await round([i], 3000)) && !(await round([i], 3000))) missed++;
+      }
+      scan.done = true;
+      scan.ok = cells.every((c) => c >= 0);
+      scan.at = Date.now();
+      this.emit("parcels", region);
+      return scan.ok;
+    })();
+    return scan.promise;
+  }
+
+  /**
+   * ParcelProperties (UDP or the event queue's LLSD). Every answer is kept for
+   * the region's parcels; the agent's own parcel is the one with a sequence id
+   * of 0 or more (ids below 0 answer selections, hovers and our own scan).
    */
   applyParcelProperties(region, b) {
     const d = b.ParcelData?.[0];
-    if (!d || region !== this.region || Number(d.SequenceID) < 0) return;
+    if (!d) return;
+    if (recordParcel(region, d)) {
+      this.emit("parcel-known", region);
+      if (!region.parcelScan || region.parcelScan.done) this.emit("parcels", region);
+    }
+    if (region !== this.region || Number(d.SequenceID) < 0) return;
     const m = b.MediaData?.[0] || {};
     this.parcel = {
       localId: Number(d.LocalID),

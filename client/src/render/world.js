@@ -738,6 +738,10 @@ export class WorldRenderer {
       target.add(e.group);
       this.refreshHudSides(e);
     }
+    // Draw distance is decided per link set by its root (cullObjects only visits roots). A
+    // child that arrived before its root was culled as a loose object at its offset; drop
+    // that, or it stays hidden after adoption.
+    if (e.obj.parentId && parent) e.culled = false;
     e.group.visible = !(e.obj.parentId && !parent) && !e.culled;
     // an avatar with a parent sits on that object (see AvatarRig.setSeated)
     if (e.obj.pcode === PCODE_AVATAR) e.rig?.setSeated(!!e.obj.parentId);

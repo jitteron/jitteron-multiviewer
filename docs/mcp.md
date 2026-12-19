@@ -118,6 +118,7 @@ Without a token, `GET /mcp` describes the service.
 | `guide` | The guide for agents, whole or by section. |
 | `viewer_info` | The accounts with MCP on: logged in or not, region, position, parcel, L$, which one has the 3D view, notices waiting; the texture upload fee. |
 | `account_login`, `account_logout` | Log an account in (with its remembered password) or out. |
+| `region_info` | The whole region an account is in: its name and place on the grid, everyone in it with the parcel each is on, and every parcel: name, description, area, owner, prims, what is allowed there, sale price, landing point, bounds. |
 | `scene` | Avatars and objects round an account or a place: ids, positions, sizes, owners, hover text. |
 | `object_get` | One object: name, description, owner, creator, permissions, its prims and their faces' textures. |
 | `look` | A picture from the 3D view (§4). |

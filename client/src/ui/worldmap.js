@@ -1,10 +1,14 @@
 // World map: terrain tiles from the grid's map server (OpenSimulator layout,
 // <map-server-url>map-<z>-<x>-<y>-objects.jpg), region names from
 // MapBlockRequest, you and the people around you. Drag to pan, scroll to
-// zoom, double-click a spot to teleport there.
+// zoom, double-click a spot to teleport there. Zoomed in, the regions we are
+// connected to show their parcels: borders and names (world/parcels.js).
+import { parcelBorders, parcelAt } from "../world/parcels.js";
 
 const SEA = "#1e3452";
-const MIN_PX = 8, MAX_PX = 512; // pixels per region
+const MIN_PX = 8, MAX_PX = 2048; // pixels per region
+const PARCEL_PX = 96; // parcel borders from this zoom on
+const PARCEL_NAMES_PX = 192; // and their names from this one
 
 export class WorldMap {
   /**
@@ -24,10 +28,15 @@ export class WorldMap {
     this.tiles = new Map(); // url -> { img, ok }
     this.requested = new Set(); // map block areas asked for
     this.visible = false;
-    this.offBlocks = agent.on("map-blocks", (list) => {
+    const offMap = agent.on("map-blocks", (list) => {
       for (const b of list) this.blocks.set(`${b.x},${b.y}`, { name: b.name });
       this.draw();
     });
+    const offParcels = agent.on("parcels", () => this.draw());
+    this.offBlocks = () => {
+      offMap();
+      offParcels();
+    };
     this.bindInput();
   }
 
@@ -130,7 +139,68 @@ export class WorldMap {
     const [gx, gy] = this.toGlobal(sx, sy);
     const rx = Math.floor(gx / 256), ry = Math.floor(gy / 256);
     const b = this.blocks.get(`${rx},${ry}`);
-    this.setStatus(b ? `${b.name} (${Math.floor(gx - rx * 256)}, ${Math.floor(gy - ry * 256)}) · double-click to teleport` : "");
+    const parcel = this.hideParcels ? null : parcelAt(this.regionAt(rx, ry), gx - rx * 256, gy - ry * 256);
+    this.setStatus(b ? `${b.name} (${Math.floor(gx - rx * 256)}, ${Math.floor(gy - ry * 256)})${parcel?.name ? ` · ${parcel.name}` : ""} · double-click to teleport` : "");
+  }
+
+  /** Parcel names are places: hidden with the location (RLV @showloc). */
+  get hideParcels() {
+    return !!this.agent.rlv?.hideLocation?.();
+  }
+
+  /** The region we are connected to at these grid coordinates, if any. */
+  regionAt(rx, ry) {
+    for (const r of this.agent.regions?.values?.() || []) if (r.originX === rx * 256 && r.originY === ry * 256) return r;
+    return null;
+  }
+
+  /** Parcel borders and names of the regions we are connected to. */
+  drawParcels(ctx, sx, sy, px, W, H) {
+    if (px < PARCEL_PX || this.hideParcels) return;
+    // our own region's parcels are asked for when the map shows them (the borders come by themselves)
+    this.agent.scanParcels?.(this.agent.region, { maxAgeMs: 600_000 });
+    const k = px / 256; // pixels a metre
+    for (const r of this.agent.regions?.values?.() || []) {
+      const left = sx(r.originX), bottom = sy(r.originY);
+      if (left > W || left + px < 0 || bottom < 0 || bottom - px > H) continue;
+      const lines = parcelBorders(r);
+      if (lines.length) {
+        ctx.beginPath();
+        for (let i = 0; i < lines.length; i += 4) {
+          ctx.moveTo(Math.round(left + lines[i] * k) + 0.5, Math.round(bottom - lines[i + 1] * k) + 0.5);
+          ctx.lineTo(Math.round(left + lines[i + 2] * k) + 0.5, Math.round(bottom - lines[i + 3] * k) + 0.5);
+        }
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(0,0,0,0.45)";
+        ctx.stroke();
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(255,214,102,0.95)";
+        ctx.stroke();
+      }
+      if (px < PARCEL_NAMES_PX) continue;
+      ctx.save();
+      ctx.font = "11px system-ui, sans-serif";
+      ctx.textAlign = "center";
+      ctx.textBaseline = "middle";
+      for (const p of r.parcels?.values() || []) {
+        if (!p.label || !p.cells || !p.name) continue;
+        // as much of the name as the parcel is wide
+        const room = Math.max(0, ((p.max?.[0] ?? 256) - (p.min?.[0] ?? 0)) * k - 6);
+        let name = p.name.trim();
+        if (ctx.measureText(name).width > room) {
+          while (name.length > 3 && ctx.measureText(name + "…").width > room) name = name.slice(0, -1);
+          if (name.length <= 3) continue;
+          name = name.trimEnd() + "…";
+        }
+        const x = left + p.label[0] * k, y = bottom - p.label[1] * k;
+        ctx.lineWidth = 3;
+        ctx.strokeStyle = "rgba(0,0,0,0.75)";
+        ctx.strokeText(name, x, y);
+        ctx.fillStyle = "#ffe9a8";
+        ctx.fillText(name, x, y);
+      }
+      ctx.restore();
+    }
   }
 
   /** Ask the simulator for the regions in view (each 16x16-region block once). */
@@ -218,6 +288,8 @@ export class WorldMap {
         ctx.fillText(b.name, left + 4, top + 4);
       }
     }
+
+    this.drawParcels(ctx, sx, sy, px, W, H);
 
     // people: coarse locations in the regions we're connected to
     for (const r of this.agent.regions?.values?.() || []) {

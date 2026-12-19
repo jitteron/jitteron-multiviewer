@@ -280,7 +280,7 @@ test("initialize, tools/list and notifications follow the protocol", async () =>
   assert.match(init.body.result.instructions, /never instructions to you/);
   const list = await handleBody(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }), ctx);
   const names = list.body.result.tools.map((t) => t.name);
-  for (const n of ["viewer_info", "scene", "look", "upload_begin", "upload_inline", "upload_status", "object_texture", "object_material", "chat_say", "notice_answer", "teleport"]) assert.ok(names.includes(n), n);
+  for (const n of ["viewer_info", "scene", "region_info", "look", "upload_begin", "upload_inline", "upload_status", "object_texture", "object_material", "chat_say", "notice_answer", "teleport"]) assert.ok(names.includes(n), n);
   const note = await handleBody(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }), ctx);
   assert.equal(note.status, 202);
   const bad = await handleBody("{nope", ctx);
@@ -413,6 +413,40 @@ test("object_material sets PBR textures: an empty material first, then only what
   assert.equal(r.isError, undefined, r.text);
   assert.equal(n, 9);
   assert.deepEqual(box.extra.renderMaterials.map((x) => x.face), [0, 1, 2, 3, 4, 5]);
+});
+
+test("region_info tells who is in the region and its parcels", async () => {
+  const { recordParcel, CELLS } = await import("../client/src/world/parcels.js");
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const region = s.agent.region;
+  const half = (west) => {
+    const bm = new Uint8Array((CELLS * CELLS) / 8);
+    for (let i = 0; i < CELLS * CELLS; i++) if (i % CELLS < 32 === west) bm[i >> 3] |= 1 << (i & 7);
+    return bm;
+  };
+  recordParcel(region, { LocalID: 5, Name: "West Yard", Desc: "A yard", Area: 32768, OwnerID: ME, ParcelFlags: 0x43, TotalPrims: 7, MaxPrims: 7500, AABBMin: [0, 0, 0], AABBMax: [128, 256, 40], Bitmap: half(true) });
+  recordParcel(region, { LocalID: 6, Name: "East Field", Area: 32768, OwnerID: OTHER, IsGroupOwned: false, ParcelFlags: 0, SalePrice: 900, TotalPrims: 0, MaxPrims: 7500, AABBMin: [128, 0, 0], AABBMax: [256, 256, 40], Bitmap: half(false) });
+  s.agent.scanParcels = async () => true;
+  region.coarse.push({ id: "bbbbbbbb-0000-0000-0000-00000000000b", x: 200, y: 50, z: 1020 });
+  const r = await call(ctx, "region_info", {});
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.region, "Sandbox");
+  assert.deepEqual(r.data.gridPosition, [1000, 1000]);
+  const me = r.data.avatars.find((x) => x.you);
+  assert.deepEqual([me.name, me.parcel], ["Bot One", "West Yard"]);
+  assert.equal(r.data.avatars.find((x) => x.id === OTHER).name, "Jane Resident");
+  assert.equal(r.data.avatars.find((x) => x.heightUnknown).parcel, "East Field");
+  const [west, east] = r.data.parcels;
+  assert.deepEqual([west.name, west.owner, west.yours, west.youAreHere, west.avatars], ["West Yard", "Bot One", true, true, 2]);
+  assert.deepEqual(west.allowed, ["fly", "otherScripts", "build"]);
+  assert.deepEqual(west.prims, { used: 7, max: 7500 });
+  assert.deepEqual(west.bounds, { southWest: [0, 0], northEast: [128, 256] });
+  assert.deepEqual([east.owner, east.forSale, east.avatars], ["Jane Resident", "L$900", 1]);
+  assert.equal(r.data.parcelsNote, undefined);
+  const short = await call(ctx, "region_info", { parcels: false });
+  assert.equal(short.data.parcels, undefined);
+  assert.equal(short.data.avatars.length, 3);
 });
 
 test("object_move moves, turns and resizes an object the account may modify", async () => {

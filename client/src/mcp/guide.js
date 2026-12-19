@@ -27,6 +27,10 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - \`scene\` lists avatars and objects (link sets) round an account, or round
   \`center\`, nearest first. An account without 3D graphics sees less far
   (its draw distance is smaller).
+- \`region_info\` tells about the whole region: everyone in it (with the
+  parcel each is on) and its parcels (name, owner, area, prims, what is
+  allowed, bounds, and a point \`inside\` each to go to). The first call
+  takes a few seconds while the grid is asked about every parcel.
 - Objects have a UUID (\`id\`) and a \`localId\` in the region. Tools take
   either as \`object\`.
 - \`object_get\` gives one object in full: name, description, owner,
