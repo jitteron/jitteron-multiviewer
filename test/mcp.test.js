@@ -247,7 +247,7 @@ function account(fields, agent) {
 }
 
 function context(list, extra = {}) {
-  const uploads = new Uploads({ base: () => "http://127.0.0.1:8082/mcp/upload/r", toTexture: extra.toTexture, skeleton: extra.skeleton });
+  const uploads = new Uploads({ base: () => "http://127.0.0.1:8082/mcp/upload/r", toTexture: extra.toTexture, skeleton: extra.skeleton, toSound: extra.toSound });
   return {
     viewer: {
       sessions: () => list,
@@ -706,6 +706,39 @@ test("look returns the 3D view's picture, and asks before taking the view from a
   assert.match(r.content[0].text, /looking at object "Sign"/);
 });
 
+test("look can wait until the scene is fully rendered, and viewer_info shows the flag", async () => {
+  const a = account({ mcp: true }, fakeAgent());
+  const ctx = context([a], { graphics: a });
+  const asked = [];
+  let state = { rendered: true, loading: 0, waited: 4200 };
+  ctx.viewer.capture = async (s, opts) => (asked.push(opts), { base64: "AAAA", camera: [1, 2, 3], note: "", ...state });
+  ctx.viewer.renderState = (s) => (s === a ? { rendered: state.rendered, loading: state.loading } : null);
+  // without the option nothing waits, and the answer still says a rendered scene was one
+  let r = await call(ctx, "look", { object: BOX });
+  assert.equal(asked[0].waitRendered, 0);
+  assert.equal(asked[0].settle, 3000);
+  r = await call(ctx, "look", { object: BOX, waitRendered: true });
+  assert.equal(asked[1].waitRendered, 30000);
+  assert.equal(asked[1].settle, 0, "waiting for the scene stands in for settle");
+  assert.match(r.content[0].text, /fully rendered \(waited 4\.2 s\)/);
+  r = await call(ctx, "look", { object: BOX, waitRendered: true, maxWait: 500, settle: 2 });
+  assert.equal(asked[2].waitRendered, 120000);
+  assert.equal(asked[2].settle, 2000);
+  state = { rendered: false, loading: 7, waited: 30000 };
+  r = await call(ctx, "look", { object: BOX, waitRendered: true });
+  assert.match(r.content[0].text, /not fully rendered after 30 s: 7 textures or meshes were still loading/);
+  assert.equal(r.content[1].type, "image", "the picture is taken anyway");
+  let info = await call(ctx, "viewer_info");
+  assert.deepEqual([info.data.accounts[0].rendered, info.data.accounts[0].loading], [false, 7]);
+  state = { rendered: true, loading: 0 };
+  info = await call(ctx, "viewer_info");
+  assert.equal(info.data.accounts[0].rendered, true);
+  // an account without the 3D view has no such flag
+  ctx.viewer.graphicsSession = () => null;
+  info = await call(ctx, "viewer_info");
+  assert.equal("rendered" in info.data.accounts[0], false);
+});
+
 test("notices are listed and answered by button label", async () => {
   const s = account({ mcp: true }, fakeAgent());
   const ctx = context([s]);
@@ -990,6 +1023,99 @@ test("upload_inline type animation: a BVH becomes an .anim, sent at the fixed fe
   assert.equal(again.data.result.format, "anim");
   const sent = s.agent.calls.filter((c) => c[0] === "upload").at(-1)[3];
   assert.deepEqual([...sent], [...bytes]);
+});
+
+// sounds: an audio file made into Ogg Vorbis (one channel, 44.1 kHz), at the fixed fee into Sounds
+function soundAgent() {
+  const a = uploadAgent();
+  a.inventory.folders.set("sounds", { id: "sounds", parent: "root", name: "Sounds", type: 1 });
+  return a;
+}
+/** A 16-bit PCM WAV of a tone: `seconds` long, `channels` channels at `rate`. */
+function wav(seconds, { rate = 22050, channels = 2 } = {}) {
+  const frames = Math.round(seconds * rate);
+  const b = Buffer.alloc(44 + frames * channels * 2);
+  b.write("RIFF", 0); b.writeUInt32LE(b.length - 8, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(channels, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * channels * 2, 28);
+  b.writeUInt16LE(channels * 2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(frames * channels * 2, 40);
+  for (let i = 0; i < frames; i++) for (let c = 0; c < channels; c++) b.writeInt16LE(Math.round(Math.sin((i / rate) * 2 * Math.PI * 440) * 12000), 44 + (i * channels + c) * 2);
+  return b;
+}
+
+test("upload_inline type sound: a WAV becomes Ogg Vorbis with one channel at 44.1 kHz, sent at the fixed fee into Sounds", async () => {
+  const { oggVorbisInfo } = await import("../client/src/mcp/sound.js");
+  const s = account({ mcp: true }, soundAgent());
+  s.agent.benefits = { sound_upload_cost: 10 };
+  const ctx = context([s]);
+  const r = await call(ctx, "upload_inline", { name: "Beep", type: "sound", base64: wav(1.5).toString("base64") });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.type, "sound");
+  const res = r.data.result;
+  assert.equal(res.itemId, "ffffffff-0000-0000-0000-000000000007");
+  assert.equal(res.duration, 1.5);
+  assert.equal(res.converted, true);
+  assert.deepEqual(res.original, { format: "wav", channels: 2, rate: 22050, duration: 1.5 });
+  assert.equal(res.fee, "L$10");
+  assert.match(res.use, /llPlaySound\("/);
+  const [, cap, body, bytes] = s.agent.calls.find((c) => c[0] === "upload");
+  assert.equal(cap, "NewFileAgentInventory");
+  assert.equal(body.asset_type, "sound");
+  assert.equal(body.inventory_type, "sound");
+  assert.equal(body.folder_id.v, "sounds");
+  assert.equal(body.expected_upload_cost.v, 10);
+  // what went up is what the grid keeps
+  const ogg = oggVorbisInfo(bytes);
+  assert.deepEqual([ogg.channels, ogg.rate], [1, 44100]);
+  assert.ok(Math.abs(ogg.duration - 1.5) < 0.01, `1.5 s, got ${ogg.duration}`);
+  assert.equal(res.oggBytes, bytes.length);
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: uploading sound "Beep" \(1\.5 s, L\$10\)/);
+
+  // that Ogg Vorbis file goes up again as it is
+  const again = await call(ctx, "upload_inline", { name: "Beep 2", type: "sound", base64: Buffer.from(bytes).toString("base64") });
+  assert.equal(again.data.result.converted, false);
+  assert.deepEqual([...s.agent.calls.filter((c) => c[0] === "upload").at(-1)[3]], [...bytes]);
+});
+
+test("sound uploads: too long, unreadable files and wrong options are refused before anything is charged", async () => {
+  const s = account({ mcp: true }, soundAgent());
+  const ctx = context([s]);
+  const b = await call(ctx, "upload_begin", { name: "Song", type: "sound" });
+  assert.equal(b.isError, undefined, b.text);
+  assert.match(b.data.how, /sound\.wav/);
+  assert.equal(b.data.fee, "L$10");
+  const long = await call(ctx, "upload_inline", { name: "Song", type: "sound", base64: wav(31, { rate: 8000, channels: 1 }).toString("base64") });
+  assert.match(long.text, /31 seconds long.*at most 30.*options\.trim/s);
+  const junk = await call(ctx, "upload_inline", { name: "x", type: "sound", base64: Buffer.from("hello there, not audio").toString("base64") });
+  assert.match(junk.text, /WAV/);
+  const opt = await call(ctx, "upload_begin", { name: "x", type: "sound", options: { loop: true } });
+  assert.match(opt.text, /Unknown option "loop" for a sound/);
+  assert.equal(s.agent.calls.filter((c) => c[0] === "upload").length, 0);
+  // trimmed to the first 30 seconds when asked
+  const cut = await call(ctx, "upload_inline", { name: "Song", type: "sound", base64: wav(31, { rate: 8000, channels: 1 }).toString("base64"), options: { trim: true } });
+  assert.equal(cut.isError, undefined, cut.text);
+  assert.deepEqual([cut.data.result.duration, cut.data.result.trimmed], [30, true]);
+});
+
+test("sound files are told apart and WAV samples read in every width", async () => {
+  const { soundFormat, decodeWav, resample, mixToMono } = await import("../client/src/mcp/sound.js");
+  assert.equal(soundFormat(wav(0.1)), "wav");
+  assert.equal(soundFormat(Buffer.from("OggS\0\0\0\0\0\0\0\0\0")), "ogg");
+  assert.equal(soundFormat(Buffer.from("ID3\x04\0\0\0\0\0\0\0\0")), "mp3");
+  assert.equal(soundFormat(Buffer.from("hello there, not audio")), null);
+  const w = decodeWav(wav(0.5, { rate: 8000, channels: 2 }));
+  assert.deepEqual([w.rate, w.channels.length, w.channels[0].length], [8000, 2, 4000]);
+  assert.ok(Math.abs(Math.max(...w.channels[0]) - 12000 / 32768) < 0.01);
+  // 8-bit and 24-bit samples
+  const head = (bits, n) => {
+    const b = Buffer.from(wav(0, { rate: 8000, channels: 1 }).subarray(0, 44));
+    b.writeUInt16LE(bits / 8, 32); b.writeUInt16LE(bits, 34); b.writeUInt32LE(n, 40);
+    return b;
+  };
+  assert.deepEqual([...decodeWav(Buffer.concat([head(8, 3), Buffer.from([0, 128, 255])])).channels[0]].map((v) => +v.toFixed(2)), [-1, 0, 0.99]);
+  assert.deepEqual([...decodeWav(Buffer.concat([head(24, 6), Buffer.from([0, 0, 0x80, 0, 0, 0x40])])).channels[0]], [-1, 0.5]);
+  assert.deepEqual([...mixToMono([Float32Array.of(1, 0), Float32Array.of(0, 0.5)])], [0.5, 0.25]);
+  assert.equal(resample(new Float32Array(8000), 8000, 44100).length, 44100);
+  assert.equal(resample(new Float32Array(96000), 96000, 44100).length, 44100);
 });
 
 test("animation uploads: bad files, options and balances are refused before anything is charged", async () => {

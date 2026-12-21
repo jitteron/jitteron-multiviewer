@@ -1578,6 +1578,7 @@ const mcpViewer = {
     if (graphics.session !== s || !graphics.world) throw new Error("3D graphics are not drawing for this account");
     return graphics.capture(opts);
   },
+  renderState: (s) => (graphics.session === s ? graphics.renderState() : null),
   login: (s) => loginSession(s),
   logout: (s) => s.logout(),
 };
@@ -2210,6 +2211,21 @@ function toggleRecording() {
     toast("Video", e.message || String(e));
   }
 }
+/** The mark on the view that says whether the scene is fully rendered, or how much is still loading. */
+function renderSceneState() {
+  const el = $("render-state");
+  const s = focused();
+  const st = s && graphics.session === s ? graphics.renderState() : null;
+  el.hidden = !st;
+  if (!st) return;
+  el.classList.toggle("done", st.rendered);
+  const text = st.rendered ? "✓ Rendered" : st.loading ? `Loading ${st.loading}…` : "Loading…";
+  if (el.textContent !== text) el.textContent = text;
+  el.title = st.rendered
+    ? "The scene is fully rendered: every texture, mesh and material in view has loaded."
+    : `The scene is still loading${st.loading ? `: ${st.loading} textures, meshes or materials to go` : ""}.`;
+}
+setInterval(renderSceneState, 400);
 $("shot-btn").onclick = () => takePicture();
 $("rec-btn").onclick = () => toggleRecording();
 $("gallery-btn").onclick = () => gallery.toggle();

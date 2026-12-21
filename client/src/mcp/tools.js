@@ -100,6 +100,8 @@ function summary(ctx, s) {
     place: placeOf(s),
     ...(s.online && s.balance !== null ? { balance: s.balance } : {}),
     graphics: g === s,
+    // with the 3D view: whether its scene is fully rendered, and how much is still loading
+    ...(g === s && ctx.viewer.renderState?.(s) ? { rendered: ctx.viewer.renderState(s).rendered, loading: ctx.viewer.renderState(s).loading } : {}),
     notices: s.notices.length,
     ...(s.online && s.agent?.rlv ? { rlv: true } : {}),
   };
@@ -459,6 +461,9 @@ async function look(a, ctx) {
   if (!ctx.limit("look", 20)) fail("At most 20 pictures a minute: wait a little.");
   const g = ctx.viewer.graphicsSession();
   let settle = a.settle === undefined ? null : Math.max(0, Math.min(30, Number(a.settle) || 0));
+  // waitRendered: until the scene is fully rendered, at most maxWait seconds; it stands in for settle unless both are given
+  const waitRendered = a.waitRendered ? Math.max(1, Math.min(120, Number(a.maxWait) || 30)) : 0;
+  if (waitRendered) settle ??= 0;
   if (g !== s) {
     if (g && !a.takeGraphics) fail(`Pictures come from the 3D view, which ${accountName(g)} has now. Call again with takeGraphics: true to move it to ${accountName(s)} (the user sees the view move), or look as ${accountName(g)}.`);
     note(s, "turning 3D graphics on for a picture");
@@ -493,10 +498,15 @@ async function look(a, ctx) {
   }
   const width = Math.max(256, Math.min(1600, Number(a.width) || 1024));
   const height = Math.max(256, Math.min(1600, Number(a.height) || 768));
-  const shot = await ctx.viewer.capture(s, { camera, width, height, settle: (settle ?? (camera ? 3 : 0)) * 1000 });
+  const shot = await ctx.viewer.capture(s, { camera, width, height, settle: (settle ?? (camera ? 3 : 0)) * 1000, waitRendered: waitRendered * 1000 });
+  // the flag the 3D view shows: fully rendered, or how much was still loading
+  const state = shot.rendered === undefined ? ""
+    : shot.rendered ? ` The scene was fully rendered${waitRendered ? ` (waited ${r2((shot.waited || 0) / 1000)} s)` : ""}.`
+    : waitRendered ? ` The scene was not fully rendered after ${r2((shot.waited || 0) / 1000)} s${shot.loading ? `: ${shot.loading} textures or meshes were still loading` : ""}; a larger maxWait waits longer.`
+    : "";
   return {
     content: [
-      { type: "text", text: `${accountName(s)} in ${ag.region?.name || "?"}, looking at ${what}${shot.camera ? ` from [${shot.camera.map(r2).join(", ")}]` : ""}. ${width}×${height}.${shot.note ? ` ${shot.note}` : ""}` },
+      { type: "text", text: `${accountName(s)} in ${ag.region?.name || "?"}, looking at ${what}${shot.camera ? ` from [${shot.camera.map(r2).join(", ")}]` : ""}. ${width}×${height}.${state}${shot.note && !(waitRendered && !shot.rendered) ? ` ${shot.note}` : ""}` },
       { type: "image", data: shot.base64, mimeType: "image/jpeg" },
     ],
   };
@@ -548,7 +558,7 @@ export const TOOLS = [
   {
     name: "viewer_info",
     title: "The accounts you can use",
-    description: "The accounts the user switched MCP on for: name, id, whether each is logged in, its region, position, parcel and L$ balance, which one has the 3D view (pictures come from it), how many notices wait for an answer. Also the texture upload fee.",
+    description: "The accounts the user switched MCP on for: name, id, whether each is logged in, its region, position, parcel and L$ balance, which one has the 3D view (pictures come from it) and whether its scene is fully rendered (`rendered`; `loading` counts what is still to load), how many notices wait for an answer. Also the texture upload fee.",
     inputSchema: obj({}),
     readOnly: true,
     async run(a, ctx) {
@@ -757,11 +767,13 @@ export const TOOLS = [
   {
     name: "look",
     title: "A picture from the viewer",
-    description: "A picture drawn by the multiviewer's 3D view as an account sees the world: of an object (`object`), of a place (`at`), or the current view (nothing). `from` puts the camera at a point; else `distance`, `heading` (compass degrees the camera looks toward: 0 north, 90 east) and `pitch` (degrees down) place it. The 3D view belongs to one account at a time: if another has it, pass takeGraphics: true to move it (the user sees that). `settle` seconds to let textures load (default 3 after moving the camera, 8 after turning graphics on).",
+    description: "A picture drawn by the multiviewer's 3D view as an account sees the world: of an object (`object`), of a place (`at`), or the current view (nothing). `from` puts the camera at a point; else `distance`, `heading` (compass degrees the camera looks toward: 0 north, 90 east) and `pitch` (degrees down) place it. The 3D view belongs to one account at a time: if another has it, pass takeGraphics: true to move it (the user sees that). `settle` seconds to let textures load (default 3 after moving the camera, 8 after turning graphics on). waitRendered: true waits instead until the scene is fully rendered (every texture and mesh in view loaded), at most `maxWait` seconds; the answer says whether it was. viewer_info shows the same flag (`rendered`) for the account with the 3D view.",
     inputSchema: obj({
       account: S.account, object: S.object, at: S.pos, from: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "Camera position [x, y, z] in the region." },
       distance: { type: "number" }, heading: { type: "number" }, pitch: { type: "number" }, width: { type: "integer", description: "256..1600, default 1024" }, height: { type: "integer", description: "256..1600, default 768" },
       settle: { type: "number" }, takeGraphics: { type: "boolean" },
+      waitRendered: { type: "boolean", description: "Wait until the scene is fully rendered before the picture is taken." },
+      maxWait: { type: "number", description: "With waitRendered: the longest to wait, seconds (1..120, default 30)." },
     }),
     readOnly: true,
     run: look,
@@ -1528,18 +1540,19 @@ export const TOOLS = [
   // ---- uploads -----------------------------------------------------------------
   {
     name: "upload_begin",
-    title: "Get a URL to upload a texture, a mesh or an animation",
+    title: "Get a URL to upload a texture, a mesh, an animation or a sound",
     description: "Start an upload for an account: returns a URL (good for 30 minutes, one file). PUT the file's bytes to it (for example: curl -T sign.png \"<url>\"), up to 16 MB. The grid charges the account its upload fee. The reply, and upload_status, give the result.\n" +
       "type \"texture\" (default): a picture (PNG, JPEG, WebP, GIF or BMP), scaled to power-of-two sides (at most options.maxSize, default 1024, up to 2048) and encoded as JPEG 2000; the fee is fixed (viewer_info: usually L$10). options: maxSize, lossless (bigger, sharper), folder (an inventory folder path; default Textures), description.\n" +
       `type "mesh": a glTF 2.0 model (.glb, or .gltf with embedded buffers; Y up, metres), at most 8 materials (one face each) and 65535 vertices a material, at most 64 m a side. It becomes an object in the inventory (Objects) to rez with inventory_rez. The grid prices it by its complexity: the upload stops, uncharged, when the fee is over options.maxFee (default L$${DEFAULT_MAX_MESH_FEE}); options.quote: true only asks the fee and land impact. options: scale (times the model's size), zUp (the model is Z up already), lod ("auto": simpler copies for distance, lower land impact; "same": the full model at every distance), maxFee, quote, folder, description. Physics is the bounding box; textures in the model are not uploaded.\n` +
-      `type "animation": a BVH motion file (.bvh) made into a Second Life animation, or a ready .anim file sent as it is (told apart by their contents); the fee is fixed, as for a texture. It goes in the inventory (Animations). BVH: the root joint is the hip; joints are skeleton bones (mPelvis, mChest, … Bento bones) or Poser names (hip, abdomen, chest, neck, head, lCollar, lShldr, lForeArm, lHand, lThigh, lShin, lFoot, r…); Y up, facing +Z, positions in inches; the first frame is the reference pose and is not played; joints that never move from it are left out; at most ${MAX_DURATION} seconds. options: priority (0..${MAX_PRIORITY}, default 3), loop, loopIn, loopOut (seconds), easeIn, easeOut (seconds, default 0.3), handPose (${HAND_POSES.join(", ")}), scale (metres per BVH unit, default 0.0254), reduce (false keeps every frame), folder, description. For an .anim the settings given replace its own; the rest are kept.`,
+      `type "animation": a BVH motion file (.bvh) made into a Second Life animation, or a ready .anim file sent as it is (told apart by their contents); the fee is fixed, as for a texture. It goes in the inventory (Animations). BVH: the root joint is the hip; joints are skeleton bones (mPelvis, mChest, … Bento bones) or Poser names (hip, abdomen, chest, neck, head, lCollar, lShldr, lForeArm, lHand, lThigh, lShin, lFoot, r…); Y up, facing +Z, positions in inches; the first frame is the reference pose and is not played; joints that never move from it are left out; at most ${MAX_DURATION} seconds. options: priority (0..${MAX_PRIORITY}, default 3), loop, loopIn, loopOut (seconds), easeIn, easeOut (seconds, default 0.3), handPose (${HAND_POSES.join(", ")}), scale (metres per BVH unit, default 0.0254), reduce (false keeps every frame), folder, description. For an .anim the settings given replace its own; the rest are kept.` +
+      "\ntype \"sound\": an audio file made into a Second Life sound (Ogg Vorbis, one channel, 44.1 kHz), at most 30 seconds; the fee is fixed, as for a texture. WAV (PCM) is always read; MP3, FLAC, AAC/M4A and Ogg where the viewer's browser decodes them; stereo is mixed to one channel. An Ogg Vorbis file that is one channel at 44.1 kHz already goes up as it is. It goes in the inventory (Sounds); a script plays it (llPlaySound, llTriggerSound, llLoopSound) by its asset id or, from the prim's contents, by name. options: trim (true keeps the first 30 seconds of a longer sound, else it is refused), folder, description.",
     inputSchema: obj({ account: S.account, name: { type: "string" }, type: { type: "string", enum: UPLOAD_TYPES }, options: { type: "object", additionalProperties: true } }, ["name"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);
       uploadAllowed(ctx);
       const type = a.type || "texture";
       const u = await ctx.uploads.begin(s, a.name, a.options || {}, type);
-      const file = { mesh: "model.glb", animation: "motion.bvh or animation.anim" }[type] || "picture";
+      const file = { mesh: "model.glb", animation: "motion.bvh or animation.anim", sound: "sound.wav" }[type] || "picture";
       return {
         uploadId: u.id, type, account: accountName(s), name: u.name, url: u.url, method: "PUT", expiresInSeconds: u.expiresIn, maxBytes: u.maxBytes,
         fee: type === "mesh" ? `quoted by the grid when the model arrives; the upload stops above L$${a.options?.maxFee ?? DEFAULT_MAX_MESH_FEE} (options.maxFee)` : u.price === null ? "unknown" : `L$${u.price}`,
@@ -1550,7 +1563,7 @@ export const TOOLS = [
   {
     name: "upload_status",
     title: "What an upload became",
-    description: "The state of an upload (waiting, working, done, failed, lapsed) and its result: a texture's asset id, inventory item and size; a mesh's inventory item, fee, land impact, size and faces; an animation's inventory item, length, joints and settings. Without `upload`: the recent uploads.",
+    description: "The state of an upload (waiting, working, done, failed, lapsed) and its result: a texture's asset id, inventory item and size; a mesh's inventory item, fee, land impact, size and faces; an animation's inventory item, length, joints and settings; a sound's asset id, inventory item and length. Without `upload`: the recent uploads.",
     inputSchema: obj({ upload: { type: "string" } }),
     readOnly: true,
     run(a, ctx) {
@@ -1562,8 +1575,8 @@ export const TOOLS = [
   },
   {
     name: "upload_inline",
-    title: "Upload a texture, a mesh or an animation in the call",
-    description: "Upload without a URL, for agents that cannot make HTTP requests: the file as `base64` (up to about 3 MB of base64). `type` texture (default), mesh or animation (BVH or .anim). Same options, fee and result as upload_begin + PUT.",
+    title: "Upload a texture, a mesh, an animation or a sound in the call",
+    description: "Upload without a URL, for agents that cannot make HTTP requests: the file as `base64` (up to about 3 MB of base64). `type` texture (default), mesh, animation (BVH or .anim) or sound (WAV, Ogg Vorbis, MP3…). Same options, fee and result as upload_begin + PUT.",
     inputSchema: obj({ account: S.account, name: { type: "string" }, type: { type: "string", enum: UPLOAD_TYPES }, base64: { type: "string" }, options: { type: "object", additionalProperties: true } }, ["name", "base64"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);

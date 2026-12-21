@@ -6,6 +6,7 @@
 //   mesh:    a glTF model encoded as a mesh asset (mesh.js); the grid quotes
 //            its fee first, and the upload stops when that is over maxFee
 //   animation: a BVH file made into an .anim, or an .anim checked (anim.js)
+//   sound:   an audio file made into Ogg Vorbis, one channel at 44.1 kHz (sound.js)
 //
 // The URL is the relay's or the desktop app's (/mcp/upload/<route>/<id>);
 // they pass the bytes here. Its id is random and good for one file within 30
@@ -17,17 +18,19 @@ import { imageToTexture, MAX_SIDE } from "./j2k.js";
 import { gltfToMesh } from "./mesh.js";
 import { toAnimation, HAND_POSES, MAX_PRIORITY, MAX_DURATION } from "./anim.js";
 import { parseSkeleton } from "../avatar/formats.js";
+import { toSound as audioToSound, MAX_SOUND_SECONDS } from "./sound.js";
 
 export const UPLOAD_TTL = 30 * 60; // seconds
 export const MAX_UPLOAD = 16 * 1024 * 1024;
 export const MAX_WAITING = 20;
 const PERM = { MOVE: 0x80000, MODIFY: 0x4000, COPY: 0x8000, TRANSFER: 0x2000 };
 const FOLDER_TEXTURE = 0;
+const FOLDER_SOUND = 1;
 const FOLDER_OBJECT = 6;
 const FOLDER_ANIMATION = 20;
-export const UPLOAD_TYPES = ["texture", "mesh", "animation"];
+export const UPLOAD_TYPES = ["texture", "mesh", "animation", "sound"];
 /** Types with the grid's fixed upload fee, known before the file arrives. */
-const FIXED_FEE = new Set(["texture", "animation"]);
+const FIXED_FEE = new Set(["texture", "animation", "sound"]);
 export const DEFAULT_MAX_MESH_FEE = 50;
 const MATERIAL_WOOD = 3; // the physics material the desktop viewer gives uploads
 const PHYSICS_CONVEX_HULL = 2;
@@ -43,6 +46,7 @@ const OPTIONS = {
   texture: ["maxSize", "lossless", "folder", "description"],
   mesh: ["scale", "zUp", "lod", "maxFee", "quote", "folder", "description"],
   animation: ["priority", "loop", "loopIn", "loopOut", "easeIn", "easeOut", "handPose", "scale", "reduce", "folder", "description"],
+  sound: ["trim", "folder", "description"],
 };
 
 function animationOptions(o, out) {
@@ -84,6 +88,7 @@ export function checkOptions(o = {}, type = "texture") {
       out.scale = n;
     }
   }
+  if (type === "sound" && o.trim !== undefined) out.trim = !!o.trim;
   if (type === "mesh") {
     if (o.scale !== undefined) {
       const n = Number(o.scale);
@@ -119,8 +124,10 @@ export class Uploads {
    * @param toTexture  picture bytes -> { bytes, width, height, original, alpha } (j2k.js; tests replace it)
    * @param toMesh     glTF bytes -> { asset, scale, faces, lods } (mesh.js)
    * @param skeleton   () => the avatar skeleton ({ bones, aliases }) or null: the joints an animation may name
+   * @param toSound    audio bytes -> { bytes (Ogg Vorbis), duration, converted, original } (sound.js; tests replace it)
    */
-  constructor({ base, toTexture = imageToTexture, toMesh = gltfToMesh, skeleton = loadSkeleton } = {}) {
+  constructor({ base, toTexture = imageToTexture, toMesh = gltfToMesh, skeleton = loadSkeleton, toSound = audioToSound } = {}) {
+    this.toSound = toSound;
     this.base = base;
     this.toTexture = toTexture;
     this.toMesh = toMesh;
@@ -146,7 +153,7 @@ export class Uploads {
     const opts = checkOptions(options, type);
     const waiting = [...this.list_.values()].filter((u) => u.state === "waiting").length;
     if (waiting >= MAX_WAITING) throw new UploadError(`There are ${MAX_WAITING} uploads waiting for their file already. Send those, or wait for them to lapse (30 minutes).`);
-    const nm = String(name || "").trim().slice(0, 63) || { mesh: "Mesh", animation: "Animation" }[type] || "Texture";
+    const nm = String(name || "").trim().slice(0, 63) || { mesh: "Mesh", animation: "Animation", sound: "Sound" }[type] || "Texture";
     const id = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     // a mesh's fee depends on the model: the grid quotes it when the file arrives
     const price = FIXED_FEE.has(type) ? await this.price(session, type).catch(() => null) : null;
@@ -208,6 +215,10 @@ export class Uploads {
     if (u.type === "animation") {
       const price = (await this.price(s, "animation").catch(() => null)) ?? u.price ?? 0;
       return this.processAnimation(u, data, price);
+    }
+    if (u.type === "sound") {
+      const price = (await this.price(s, "sound").catch(() => null)) ?? u.price ?? 0;
+      return this.processSound(u, data, price);
     }
     const tex = await this.toTexture(data, { maxSize: u.options.maxSize || 1024, lossless: u.options.lossless });
     const size = { width: tex.width, height: tex.height };
@@ -356,6 +367,46 @@ export class Uploads {
       animBytes: bytes.length,
       fee: `L$${price}`,
       use: `It is in the account's Animations folder. To play it, put it in a prim with object_content_add${item ? ` {"item": "${item}"}` : ""} and a script (object_script) that asks permission and starts it: llRequestPermissions(avatar, PERMISSION_TRIGGER_ANIMATION), then llStartAnimation("${u.name}") — for example when someone sits on the prim.`,
+    };
+  }
+
+  /**
+   * An audio file as a sound: made into Ogg Vorbis with one channel at
+   * 44.1 kHz (or sent as it is when it is that already), then sent like a
+   * texture: the grid's fixed upload fee, into Sounds.
+   */
+  async processSound(u, data, price) {
+    const s = u.session;
+    const a = s.agent;
+    const snd = await this.toSound(data, { trim: u.options.trim });
+    if (price > 0 && s.balance !== null && s.balance < price) throw new Error(`The upload costs L$${price} and ${a.fullName} has L$${s.balance}.`);
+    const folder = await this.folderFor(a.inventory, u.options.folder, FOLDER_SOUND);
+    s.system(`AI agent: uploading sound "${u.name}" (${snd.duration} s${price ? `, L$${price}` : ""})`);
+    const sent = await sendWithFee(a, "sound", null, (fee) => a.transfers.upload("NewFileAgentInventory", {
+      folder_id: LLSD.uuid(folder),
+      asset_type: "sound",
+      inventory_type: "sound",
+      name: u.name,
+      description: u.options.description || "Uploaded by an AI agent (Jitteron Multiviewer)",
+      everyone_mask: LLSD.int(0),
+      group_mask: LLSD.int(0),
+      next_owner_mask: LLSD.int(PERM.MOVE | PERM.COPY | PERM.TRANSFER),
+      expected_upload_cost: LLSD.int(fee),
+    }, snd.bytes), { first: price, balance: s.balance });
+    const res = sent.res;
+    if (!res.new_asset) throw new Error("The grid did not return the new sound's id.");
+    a.requestBalance?.();
+    const item = res.new_inventory_item ? String(res.new_inventory_item) : null;
+    if (item) a.inventory?.fetchItems?.([item]).catch(() => {});
+    const { bytes, ...about } = snd;
+    return {
+      assetId: String(res.new_asset),
+      ...(item ? { itemId: item } : {}),
+      ...about,
+      maxSeconds: MAX_SOUND_SECONDS,
+      oggBytes: bytes.length,
+      fee: `L$${sent.fee}`,
+      use: `It is in the account's Sounds folder. A script plays it: llPlaySound("${String(res.new_asset)}", 1.0) (or llTriggerSound, llLoopSound) in a prim with object_script; or put the item in the prim with object_content_add${item ? ` {"item": "${item}"}` : ""} and play it by name.`,
     };
   }
 

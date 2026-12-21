@@ -158,6 +158,10 @@ RLV is per account (**Account… → Enable RLV**, from its next login). The Res
 - **Desktop app:** in a folder on disk (by default `Documents/Jitteron Multiviewer/Chat logs`).
 - **Browser:** in a folder you pick (Chrome and Edge), or inside the browser.
 
+### The Rendered mark
+
+While an account has the 3D view, a mark at the top right of the view says **Loading 12…** while textures, meshes or materials in view are still loading, and **✓ Rendered** once nothing has been loading for a moment. AI agents see the same flag (see [mcp.md](mcp.md)).
+
 ### Pictures and videos
 
 While an account has the 3D view, two buttons on the view take a picture (**📷**, Ctrl+Shift+S) and start or stop a video recording (**⏺**, Ctrl+Shift+R). The **gallery** (**🖼**, Ctrl+Alt+G) shows the pictures and plays the videos of every account, newest first, and can download or delete them.

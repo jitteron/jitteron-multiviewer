@@ -51,6 +51,11 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - Textures load after the camera moves: \`settle\` waits that many seconds
   (default 3; 8 just after the 3D view was turned on). Raise it when the
   picture shows grey or blurry surfaces.
+- Or wait for the scene itself: \`waitRendered: true\` takes the picture once
+  everything in view has loaded (the "Rendered" mark on the 3D view), at most
+  \`maxWait\` seconds (default 30). The answer says whether the scene was
+  fully rendered. \`viewer_info\` gives the same flag for the account with
+  the 3D view: \`rendered\`, and \`loading\` (how much is still to load).
 - At most 20 pictures a minute.
 
 ## Textures
@@ -106,6 +111,24 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - Second Life only takes meshes from accounts allowed to upload them (payment
   information on file and the mesh upload terms accepted). The grid's reason
   comes back when it refuses.
+
+## Sounds
+
+- \`upload_begin\` with \`type: "sound"\` takes an audio file: PUT it to the
+  URL, or send it with \`upload_inline\` as base64. The fee is the grid's fixed
+  one, as for a texture.
+- Second Life keeps sounds as Ogg Vorbis with one channel at 44.1 kHz, at
+  most 30 seconds. The viewer makes the file that: WAV (PCM) is always read;
+  MP3, FLAC, AAC/M4A and other Ogg where the viewer's browser decodes them.
+  Stereo is mixed to one channel. An Ogg Vorbis file that is one channel at
+  44.1 kHz already goes up untouched.
+- A longer sound is refused; \`options.trim: true\` keeps its first 30
+  seconds. For a longer piece, cut it into parts of up to 30 seconds and play
+  them one after the other from a script (llSetSoundQueueing).
+- The result has \`assetId\` and \`itemId\` (the account's Sounds folder, or
+  \`options.folder\`), and the length in seconds. A script plays it:
+  \`llPlaySound("<assetId>", 1.0)\`, \`llTriggerSound\` or \`llLoopSound\`; or
+  put the item in the prim (\`object_content_add\`) and play it by name.
 
 ## Animations
 
@@ -194,7 +217,7 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 ## Not included
 
 - Editing prim shapes (cuts, hollow, twist).
-- Uploading sounds: textures, meshes and animations only.
+- Uploading other assets: textures, meshes, animations and sounds only.
 - Giving items or L$, buying, and anything with the account's password.
 `;
 

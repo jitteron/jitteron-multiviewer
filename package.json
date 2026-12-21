@@ -34,7 +34,8 @@
     "fflate": "^0.8.2",
     "jpeg2000": "^1.1.1",
     "three": "0.187.0",
-    "vite": "^7.1.0"
+    "vite": "^7.1.0",
+    "wasm-media-encoders": "^0.7.0"
   },
   "engines": {
     "node": ">=20"

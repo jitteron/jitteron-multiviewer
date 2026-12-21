@@ -191,10 +191,11 @@ export class GraphicsView {
    * A picture for the MCP interface (mcp/tools.js look): point the camera
    * (`camera`, see WorldRenderer.pointCamera; null keeps the current view),
    * let `settle` ms pass so what comes into view loads, then draw one frame at
-   * width × height. The camera goes back afterwards.
-   * Resolves to { base64, camera: [x, y, z], note }.
+   * width × height. The camera goes back afterwards. `waitRendered` (ms, the
+   * longest to wait) waits after that until the scene is fully rendered.
+   * Resolves to { base64, camera: [x, y, z], note, rendered, loading, waited }.
    */
-  async capture({ camera = null, width = 1024, height = 768, settle = 0 } = {}) {
+  async capture({ camera = null, width = 1024, height = 768, settle = 0, waitRendered = 0 } = {}) {
     const w = this.world;
     if (!w) throw new Error("3D graphics are not drawing for this account");
     const restore = camera ? w.pointCamera(camera) : null;
@@ -202,8 +203,15 @@ export class GraphicsView {
     // moves, the download order follows it and textures reach the GPU
     const tick = this.paused ? setInterval(() => this.world === w && w.frame(), 250) : null;
     try {
+      const began = performance.now();
+      if (camera) w.markBusy(); // what the camera now sees starts loading with the next frame
       if (settle > 0) await new Promise((r) => setTimeout(r, settle));
+      while (waitRendered > 0 && this.world === w && !w.renderState().rendered && performance.now() - began < settle + waitRendered) {
+        await new Promise((r) => setTimeout(r, 200));
+      }
       if (this.world !== w) throw new Error("3D graphics were turned off while the picture was taken");
+      const state = w.renderState();
+      const waited = performance.now() - began;
       w.renderer.setAnimationLoop(null);
       const blob = await w.snapshot(width, height);
       const pos = w.cameraPosition();
@@ -211,7 +219,10 @@ export class GraphicsView {
       let bin = "";
       for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
       const pending = w.assets?.pendingCount?.() || 0;
-      return { base64: btoa(bin), camera: pos, note: pending ? `${pending} textures or meshes were still loading: look again with a larger settle for a sharper picture.` : "" };
+      return {
+        base64: btoa(bin), camera: pos, rendered: state.rendered, loading: state.loading, waited,
+        note: pending ? `${pending} textures or meshes were still loading: look again with waitRendered: true (or a larger settle) for a sharper picture.` : "",
+      };
     } finally {
       clearInterval(tick);
       restore?.();
@@ -220,6 +231,11 @@ export class GraphicsView {
         w.renderer.setAnimationLoop(() => w.frame());
       }
     }
+  }
+
+  /** Whether the scene is fully rendered: { rendered, loading } (WorldRenderer.renderState), or null without the view. */
+  renderState() {
+    return this.world ? this.world.renderState() : null;
   }
 
   /**

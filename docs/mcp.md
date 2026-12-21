@@ -4,7 +4,7 @@ The multiviewer has a [Model Context Protocol](https://modelcontextprotocol.io)
 server. An AI agent such as Claude connects to it and acts as the Second Life
 accounts logged in to the multiviewer: it looks round them, takes pictures
 with the 3D view, chats, sends IMs, teleports, answers dialogs and offers, and
-uploads textures, meshes and animations, and puts textures on prims.
+uploads textures, meshes, animations and sounds, and puts textures on prims.
 
 It uses the
 same protocol and transport, a token as a Bearer header, upload URLs that
@@ -20,7 +20,7 @@ tool returns.
 2. [Connecting an agent](#2-connecting-an-agent)
 3. [The tools](#3-the-tools)
 4. [Pictures](#4-pictures)
-5. [Textures, meshes and animations](#5-textures-meshes-and-animations)
+5. [Textures, meshes, animations and sounds](#5-textures-meshes-animations-and-sounds)
 6. [How it is built](#6-how-it-is-built)
 7. [Limits](#7-limits)
 8. [Security](#8-security)
@@ -142,7 +142,7 @@ Without a token, `GET /mcp` describes the service.
 | `object_content_add` | Put an item from the account's inventory into a prim (scripts start running). No-copy items are refused: they would leave the inventory. |
 | `object_script` | Write LSL source into a prim: a new script, or over one with `replace`. Compile errors come back. |
 | `object_content_remove` | Delete an item from a prim's contents. Marked destructive. |
-| `upload_begin`, `upload_status`, `upload_inline` | Texture, mesh and animation uploads (`type`, §5). |
+| `upload_begin`, `upload_status`, `upload_inline` | Texture, mesh, animation and sound uploads (`type`, §5). |
 
 Every tool that acts takes `account`, a name or id from `viewer_info`. With
 one account with MCP on it can be left out.
@@ -167,10 +167,16 @@ The guide is also the resource `jitteron://guide`.
 - `settle` waits for what came into view to load: 3 s after the camera moved,
   8 s after the 3D view was turned on. The answer says when textures or meshes
   were still loading.
+- `waitRendered: true` waits instead until the scene is fully rendered: nothing
+  in view is loading any more, which the 3D view shows as **✓ Rendered**. It
+  waits at most `maxWait` seconds (default 30, up to 120), and the answer says
+  whether the scene was fully rendered. `viewer_info` gives the same flag for
+  the account with the 3D view (`rendered`, and `loading`: how much is still to
+  load), so an agent can check before it looks.
 - The frame is drawn at the size asked for (256–1600 pixels a side, default
   1024 × 768), whether or not the account is on screen.
 
-## 5. Textures, meshes and animations
+## 5. Textures, meshes, animations and sounds
 
 ### Textures
 
@@ -226,6 +232,25 @@ triangles in each LOD. `inventory_rez` puts it in the world.
 Second Life takes meshes only from accounts allowed to upload them (payment
 information on file and the mesh upload terms accepted). The grid's reason
 comes back when it refuses.
+
+### Sounds
+
+`upload_begin` or `upload_inline` with `type: "sound"` takes an audio file
+and makes it a Second Life sound: Ogg Vorbis with one channel at 44.1 kHz,
+at most 30 seconds. Sounds cost the grid's fixed upload fee, as textures do,
+and land in **Sounds** (or `options.folder`).
+
+- WAV (PCM, 8 to 32 bits or float) is always read. MP3, FLAC, AAC/M4A and
+  other Ogg files are read where the viewer's browser decodes them.
+- Stereo is mixed to one channel and other sample rates are brought to
+  44.1 kHz.
+- An Ogg Vorbis file that is one channel at 44.1 kHz already is sent as it is.
+- A sound longer than 30 seconds is refused, unless `options.trim` is true,
+  which keeps its first 30 seconds.
+
+The result has the sound's `assetId` and `itemId`, its length, and what the
+file was (`original`). A script plays it by asset id (`llPlaySound`,
+`llTriggerSound`, `llLoopSound`), or by name once the item is in the prim.
 
 ### Animations
 
@@ -295,6 +320,7 @@ the desktop app only carry requests to it and its answers back.
 | Uploads | `client/src/mcp/uploads.js` |
 | glTF → mesh asset | `client/src/mcp/mesh.js` |
 | BVH → animation, `.anim` checks | `client/src/mcp/anim.js` |
+| Audio → Ogg Vorbis | `client/src/mcp/sound.js` |
 | Pictures → JPEG 2000 | `client/src/mcp/j2k.js` |
 | The page's side: token, connection, answering | `client/src/mcp/bridge.js` |
 | The relay's side | `server/mcp.js` |
@@ -338,6 +364,7 @@ protocol, the tools and the relay.
 | Texture size | 4–2048 pixels a side, powers of two |
 | Meshes | 8 faces, 65535 vertices a face, 64 m a side; L$50 unless `options.maxFee` |
 | Animations | 60 seconds; priority 0–6; the hip within 5 m |
+| Sounds | 30 seconds; one channel, 44.1 kHz |
 | A request | 8 MB; an answer within 3 minutes |
 
 ## 8. Security
@@ -363,7 +390,7 @@ protocol, the tools and the relay.
 ## 9. Not included
 
 - Editing prim shapes (cuts, hollow, twist).
-- Uploading sounds or other assets: textures, meshes and animations only.
+- Uploading other assets: textures, meshes, animations and sounds only.
 - Playing an animation on an account's own avatar: a script in a prim plays it.
 - Rigged meshes (skin weights), a model's own textures, and physics shapes
   other than the bounding box.

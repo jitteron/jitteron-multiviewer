@@ -234,6 +234,8 @@ button.gfx.on { background: var(--accent); color: var(--accent-ink); border-colo
 #center-top .banner { position: static; align-self: stretch; }
 #view-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; padding: 6px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--border); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35); }
 #view-actions button, #view-actions select { font-size: 13px; padding: 5px 10px; }
+#render-state { align-self: center; font-size: 12px; padding: 3px 8px; border-radius: 999px; white-space: nowrap; font-variant-numeric: tabular-nums; color: var(--warn); border: 1px solid currentColor; cursor: default; }
+#render-state.done { color: #4ade80; }
 #center:not(.rendered) #headless { padding-top: 64px; } /* clear of the buttons above */
 
 #login-pane { position: absolute; inset: 0; display: grid; place-items: center; padding: 16px; background: rgba(7, 13, 24, 0.86); z-index: 4; }

@@ -17,6 +17,8 @@ import { GltfMaterialStore, applyOverride, gltfTransformUV, GLTF_ALPHA, SLOT } f
 import { Graphics, setShadowMask } from "./graphics.js";
 import { ParticleRenderer } from "./particles.js";
 
+const SCENE_QUIET_MS = 1500; // nothing loading for this long: the scene is fully rendered (renderState)
+
 const IMG_DEFAULT = "d2114404-dd59-4a4d-8e6c-49359e91bbf0"; // shown on BoM faces whose bake is missing
 const TEXGEN_PLANAR = 1;
 const SELF_ANCHOR = { fixed: 0 }; // our avatar's own assets download first (see anchorOf)
@@ -80,6 +82,9 @@ export class WorldRenderer {
     this.gltf = new GltfMaterialStore((id) => this.assets.materialAsset(id));
     this.pendingShapes = new Set(); // entries to rebuild once a glTF material has loaded
     this.pbrOn = settings.graphics?.pbr !== false; // draw PBR materials (see setGraphics)
+    // when something was last loading: the scene is "fully rendered" once nothing has been for a moment
+    this.busyAt = performance.now();
+    this.loadTimer = setInterval(() => this.sampleLoading(), 250); // also while not drawing (another account on screen)
     this.avatars = new Set(); // entries with a rig
     this.assets.maxTextureSize = settings.maxTextureSize || 1024;
     this.assets.setDetail({ lowRes: settings.assetDetail === "low", textures: settings.loadTextures !== false });
@@ -222,6 +227,7 @@ export class WorldRenderer {
   /** Stop drawing and give back the GPU device, the decoder workers and the scene. */
   dispose() {
     this.disposed = true;
+    clearInterval(this.loadTimer);
     this.resizeObserver?.disconnect();
     this.renderer?.setAnimationLoop(null);
     try {
@@ -240,6 +246,28 @@ export class WorldRenderer {
       this.renderer?.dispose();
     } catch {}
     this.renderer = null;
+  }
+
+  /** What the scene still waits for: downloads and decodes (textures, meshes, materials) and objects to build again. */
+  sampleLoading() {
+    const n = (this.assets?.pendingCount?.() || 0) + this.pendingShapes.size;
+    if (n) this.busyAt = performance.now();
+    return n;
+  }
+
+  /** Something is about to come into view (the camera was moved): not rendered until it has been quiet again. */
+  markBusy() {
+    this.busyAt = performance.now();
+  }
+
+  /**
+   * Whether the scene is fully rendered: nothing is loading and nothing has
+   * been for SCENE_QUIET_MS (what arrives asks for more: an object for its
+   * mesh, the mesh for its textures). { rendered, loading }.
+   */
+  renderState() {
+    const loading = this.sampleLoading();
+    return { rendered: !loading && performance.now() - this.busyAt >= SCENE_QUIET_MS, loading };
   }
 
   /** Firestorm's graphics options (see render/graphics.js). */
