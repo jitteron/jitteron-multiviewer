@@ -296,6 +296,8 @@ export class CapsClient {
   }
 }
 
+const ASSET_TIMEOUT_MS = 45_000;
+
 // Accept headers the desktop viewer sends for each asset type (as the relay does)
 const ASSET_ACCEPT = { texture_id: "image/x-j2c", bake: "image/x-j2c", mesh_id: "application/vnd.ll.mesh", animatn_id: "*/*", material_id: "*/*", sound_id: "audio/ogg, */*" };
 
@@ -344,9 +346,28 @@ export class NativeCapsClient extends CapsClient {
     if (param !== "bake") u.searchParams.set(param, id);
     const headers = { Accept: ASSET_ACCEPT[param] || "*/*" };
     if (range) headers.Range = `bytes=${range}`;
-    const res = await this.fetchFn(u.toString(), { method: "GET", headers });
-    if (!res.ok) throw Object.assign(new Error(`HTTP ${res.status}`), { status: res.status });
-    let buf = new Uint8Array(await res.arrayBuffer());
+    // a download that never finishes would hold its slot in the queue for good
+    // (raced too: an abort may not stop a body read already under way)
+    const ac = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => {
+        ac.abort();
+        reject(new Error(`no answer in ${ASSET_TIMEOUT_MS / 1000} s`)); // no status: retried (AssetManager.download)
+      }, ASSET_TIMEOUT_MS);
+    });
+    const work = (async () => {
+      const r = await this.fetchFn(u.toString(), { method: "GET", headers, signal: ac.signal });
+      if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
+      return [r, new Uint8Array(await r.arrayBuffer())];
+    })();
+    work.catch(() => {}); // after a timeout its own failure (the abort) goes nowhere
+    let res, buf;
+    try {
+      [res, buf] = await Promise.race([work, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
     // "bytes a-b/total" on a 206; a 200 is the whole asset
     const total = res.status === 206 ? Number((res.headers.get("content-range") || "").split("/")[1]) || 0 : buf.length;
     // a server that ignores Range answers 200 with the whole asset

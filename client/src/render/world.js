@@ -128,6 +128,7 @@ export class WorldRenderer {
     this.labelTick = 0;
     this.hoverLabels = new Set(); // entries with hover text in the world, kept upright each frame
     this.drawDistance = settings.drawDistance || 24; // metres from the camera
+    this.assets.setFar(this.drawDistance); // downloads for things beyond it wait
     this.byFullId = new Map(); // object UUID -> entry (particle targets)
   }
 
@@ -275,7 +276,46 @@ export class WorldRenderer {
   renderState() {
     const loading = this.sampleLoading();
     const now = performance.now();
-    return { rendered: !loading && now - this.busyAt >= SCENE_QUIET_MS && now - this.startedAt >= SCENE_START_MS, loading };
+    return {
+      rendered: !loading && now - this.busyAt >= SCENE_QUIET_MS && now - this.startedAt >= SCENE_START_MS,
+      loading,
+      detail: { ...this.assets.loadingDetail(), rebuilding: this.pendingShapes.size },
+    };
+  }
+
+  /**
+   * For diagnosis (MCP viewer_info): per region the objects (prims) known,
+   * those drawn (a shape, in the scene, not culled), culled by draw distance,
+   * still without a shape and not in the scene (no parent yet); and the
+   * download totals.
+   */
+  sceneDetail() {
+    const regions = {};
+    const main = this.agent.region;
+    const cam = this.camera?.position;
+    const v = new THREE.Vector3();
+    for (const e of this.objects.values()) {
+      const name = e.region === main ? `${e.region.name || "main"} (here)` : e.region.name || e.regionKey;
+      const r = (regions[name] ??= {
+        offset: main ? [e.region.originX - main.originX, e.region.originY - main.originY] : null,
+        objects: 0, drawn: 0, culled: 0, noShape: 0, unplaced: 0, nearestM: null,
+      });
+      r.objects++;
+      // metres from the camera to the nearest object's edge (as cullObjects measures)
+      if (cam && !e.obj.parentId && e.group.parent) {
+        e.group.getWorldPosition(v);
+        const d = Math.max(0, Math.round(v.distanceTo(cam) - cullRadius(e)));
+        if (r.nearestM == null || d < r.nearestM) r.nearestM = d;
+      }
+      if (!e.group.parent) r.unplaced++;
+      if (!e.mesh) r.noShape++;
+      if (this.rootOf(e).culled) r.culled++;
+      else if (e.mesh && e.group.parent) r.drawn++;
+    }
+    const a = this.assets;
+    let upgrading = 0;
+    for (const t of a.textures.values()) if (t.upgrading) upgrading++;
+    return { regions, assets: { ...a.stats, textures: a.textures.size, meshes: a.meshes.size, upgrading } };
   }
 
   /** Firestorm's graphics options (see render/graphics.js). */
@@ -375,6 +415,7 @@ export class WorldRenderer {
    */
   setDrawDistance(d) {
     this.drawDistance = d;
+    this.assets.setFar(d);
     const land = Math.max(128, d);
     this.camera.far = Math.max(256, land * 2.5);
     this.scene.fog.near = land * 0.6;

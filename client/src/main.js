@@ -1578,7 +1578,7 @@ const mcpViewer = {
     if (graphics.session !== s || !graphics.world) throw new Error("3D graphics are not drawing for this account");
     return graphics.capture(opts);
   },
-  renderState: (s) => (graphics.session === s ? graphics.renderState() : null),
+  renderState: (s) => (graphics.session === s && graphics.world ? { ...graphics.renderState(), scene: graphics.world.sceneDetail() } : null),
   login: (s) => loginSession(s),
   logout: (s) => s.logout(),
 };

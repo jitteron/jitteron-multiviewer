@@ -129,6 +129,55 @@ test("download order: nearest in view first, re-ordered when the camera turns", 
   assert.deepEqual(order, ["blocker", "behind", "front_near", "front_far"]);
 });
 
+test("downloads for things beyond the draw distance wait, uncounted, until they come in range", async () => {
+  const am = new AssetManager();
+  const got = [];
+  am.caps = {
+    async fetchAsset(cap, param, id) {
+      got.push(id);
+      const b = new Uint8Array(1);
+      b.total = 1;
+      return b;
+    },
+  };
+  const scene = new THREE.Scene();
+  const node = new THREE.Object3D();
+  node.position.set(0, 0, -200);
+  scene.add(node);
+  node.updateMatrixWorld();
+  const anchors = [{ node, radius: 1 }];
+  const camera = new THREE.PerspectiveCamera(60, 1, 0.1, 1000);
+  camera.lookAt(0, 0, -1);
+  am.setFar(64);
+  am.setView(camera);
+  const far = am.download("cap", "texture_id", "far", () => am.score(anchors, 100));
+  const near = am.download("cap", "texture_id", "near", () => am.score([{ fixed: 0 }], 100));
+  await near;
+  assert.deepEqual(got, ["near"]);
+  assert.equal(am.pendingCount(), 0, "parked downloads are not loading");
+  assert.equal(am.loadingDetail().textures.parked, 1);
+  // the camera comes close
+  camera.position.set(0, 0, -150);
+  am.setView(camera);
+  await far;
+  assert.deepEqual(got, ["near", "far"]);
+  assert.equal(am.loadingDetail().textures.parked, 0);
+});
+
+test("a native asset download that never answers fails (and frees its slot)", async (t) => {
+  const { NativeCapsClient } = await import("../client/src/net/caps.js");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  let signal;
+  const caps = new NativeCapsClient((url, init) => {
+    signal = init.signal;
+    return new Promise(() => {}); // hangs
+  });
+  const p = caps.fetchAsset("http://cdn.example/", "texture_id", "t", "0-10");
+  t.mock.timers.tick(45_000);
+  await assert.rejects(p, /no answer/);
+  assert.ok(signal.aborted);
+});
+
 test("low detail: textures only from their first range; full detail later fetches just the rest", async () => {
   const am = new AssetManager();
   am.setDetail({ lowRes: true });

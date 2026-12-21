@@ -89,6 +89,11 @@ function placeOf(s) {
   };
 }
 
+/** rendered and loading; while loading, also what it is made of (WorldRenderer.renderState's detail). */
+function renderSummary(st) {
+  return { rendered: st.rendered, loading: st.loading, ...(st.loading && st.detail ? { loadingDetail: st.detail } : {}), ...(st.scene ? { sceneDetail: st.scene } : {}) };
+}
+
 function summary(ctx, s) {
   const g = ctx.viewer.graphicsSession();
   return {
@@ -101,7 +106,7 @@ function summary(ctx, s) {
     ...(s.online && s.balance !== null ? { balance: s.balance } : {}),
     graphics: g === s,
     // with the 3D view: whether its scene is fully rendered, and how much is still loading
-    ...(g === s && ctx.viewer.renderState?.(s) ? { rendered: ctx.viewer.renderState(s).rendered, loading: ctx.viewer.renderState(s).loading } : {}),
+    ...(g === s && ctx.viewer.renderState?.(s) ? renderSummary(ctx.viewer.renderState(s)) : {}),
     notices: s.notices.length,
     ...(s.online && s.agent?.rlv ? { rlv: true } : {}),
   };

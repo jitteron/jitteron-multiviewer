@@ -28,6 +28,12 @@ const UPGRADE_M = 64;
 // many metres further away than it is, so it waits behind what is in view
 // nearby but still comes before what is far off in view.
 const OFFSCREEN_M = 48;
+// A download for things all beyond the draw distance (and a margin) scores at
+// least this: it waits, not started and not counted as loading, until one of
+// them comes in range. The simulator sends objects further out than the draw
+// distance (and neighbouring regions'), which aren't drawn.
+export const BEYOND = 1e6;
+const BEYOND_MARGIN_M = 16;
 const MAX_ANCHORS = 6;
 const _m = new THREE.Matrix4();
 const _v = new THREE.Vector3();
@@ -176,6 +182,7 @@ class FetchQueue {
     this.view = view;
     this.active = 0;
     this.items = [];
+    this.started = new Set(); // performance.now() of each download under way, as { at }
   }
   add(prio, fn) {
     return new Promise((resolve, reject) => {
@@ -191,6 +198,18 @@ class FetchQueue {
     }
     return it.score;
   }
+  /** Waiting downloads for what is within draw distance (the rest is parked: see BEYOND). */
+  waiting() {
+    let n = 0;
+    for (const it of this.items) if (this.scoreOf(it) < BEYOND) n++;
+    return n;
+  }
+  /** Seconds the oldest download under way has taken (0 when none). */
+  oldestActive() {
+    let first = Infinity;
+    for (const s of this.started) first = Math.min(first, s.at);
+    return first === Infinity ? 0 : (performance.now() - first) / 1000;
+  }
   pump() {
     while (this.active < this.concurrency && this.items.length) {
       let best = 0;
@@ -202,10 +221,15 @@ class FetchQueue {
           bestScore = s;
         }
       }
+      // all that waits is for things beyond the draw distance: it starts when they come in range
+      if (bestScore >= BEYOND) return;
       const it = this.items.splice(best, 1)[0];
       this.active++;
+      const s = { at: performance.now() };
+      this.started.add(s);
       it.fn().then(it.resolve, it.reject).finally(() => {
         this.active--;
+        this.started.delete(s);
         this.pump();
       });
     }
@@ -222,8 +246,8 @@ export class AssetManager {
     this.view = { gen: 0, valid: false, pos: new THREE.Vector3(), frustum: new THREE.Frustum(), at: 0 };
     // Separate queues: large texture downloads must not hold up the geometry
     // (meshes, material assets, animations) that decides what is drawn at all.
-    this.fetches = new FetchQueue(8, this.view); // textures and bakes
-    this.geometryFetches = new FetchQueue(12, this.view); // meshes, glTF materials, animations
+    this.fetches = new FetchQueue(16, this.view); // textures and bakes
+    this.geometryFetches = new FetchQueue(16, this.view); // meshes, glTF materials, animations
     this.caps = null;
     this.textureCap = null;
     this.meshCap = null;
@@ -245,11 +269,22 @@ export class AssetManager {
    * wait for it, not in a queue.
    */
   pendingCount() {
-    const q = (f) => f.items.length + f.active;
-    let waiting = 0;
-    if (!this.textureCap) for (const e of this.textures.values()) if (e.state === "nocap") waiting++;
-    if (!this.meshCap) for (const e of this.meshes.values()) if (e.state === "nocap") waiting++;
-    return q(this.fetches) + q(this.geometryFetches) + this.pool.queue.length + this.pool.jobs.size + waiting;
+    const d = this.loadingDetail();
+    return d.textures.waiting + d.textures.active + d.geometry.waiting + d.geometry.active + d.decoding + d.waitingForCaps;
+  }
+
+  /**
+   * What pendingCount is made of, for diagnosis (MCP viewer_info): per
+   * download queue those waiting, under way, parked (beyond the draw
+   * distance) and how long the oldest under way has taken; decodes; and what
+   * waits for the region's asset capability.
+   */
+  loadingDetail() {
+    const q = (f) => ({ waiting: f.waiting(), active: f.active, parked: f.items.length - f.waiting(), oldestActiveSec: Math.round(f.oldestActive()) });
+    let waitingForCaps = 0;
+    if (!this.textureCap) for (const e of this.textures.values()) if (e.state === "nocap") waitingForCaps++;
+    if (!this.meshCap) for (const e of this.meshes.values()) if (e.state === "nocap") waitingForCaps++;
+    return { textures: q(this.fetches), geometry: q(this.geometryFetches), decoding: this.pool.queue.length + this.pool.jobs.size, waitingForCaps };
   }
 
   setCaps(caps, capMap) {
@@ -323,18 +358,30 @@ export class AssetManager {
     const v = this.view;
     if (!v.valid || !anchors?.length) return fallback;
     let best = Infinity;
+    let nearest = Infinity; // metres, in view or not
     for (const a of anchors) {
       if (a.fixed != null) {
         best = Math.min(best, a.fixed);
+        nearest = 0;
         continue;
       }
       const d = this.anchorDistance(a);
       if (d == null) continue;
+      nearest = Math.min(nearest, d);
       _sphere.center.copy(_v);
       _sphere.radius = a.radius;
       best = Math.min(best, v.frustum.intersectsSphere(_sphere) ? d : d + OFFSCREEN_M);
     }
-    return best === Infinity ? fallback : best;
+    if (best === Infinity) return fallback;
+    return nearest > (v.far ?? Infinity) + BEYOND_MARGIN_M ? BEYOND + best : best;
+  }
+
+  /** Objects further than `d` metres from the camera aren't drawn: their downloads wait (see BEYOND). */
+  setFar(d) {
+    this.view.far = d;
+    this.view.gen++;
+    this.fetches.pump();
+    this.geometryFetches.pump();
   }
 
   /** Metres from the camera to an anchor's surface (leaves its centre in _v), or null if it isn't placed. */
