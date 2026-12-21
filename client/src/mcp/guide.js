@@ -165,6 +165,9 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - \`object_move\` moves (\`position\` or \`by\`), turns (\`rotation\`, degrees) or
   resizes (\`size\`, one prim) an object the account may modify; \`object_delete\`
   sends one it owns to its Trash (or, with \`take\`, into its inventory).
+  \`object_take_copy\` puts a copy of an object into the inventory and leaves
+  the object in world: for one the account owns and may copy, or one anyone
+  may copy. It returns the new item, which \`inventory_rez\` rezzes.
   \`object_edit\` sets a name or description.
 
 ## Link sets

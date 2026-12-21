@@ -42,6 +42,7 @@ It runs as a **desktop app** (Windows, macOS, Linux) or in the **browser** with 
 | 🤖 **Bot options** | Log in at startup, reconnect after a dropped connection, accept teleports from your own accounts, and accept inventory offers automatically. |
 | 🔗 **RLV** | The RestrainedLove engine runs for every account, with or without graphics. |
 | 📝 **Chat logs** | Nearby chat, IMs and group chats saved as text files, one folder per account, as desktop viewers write them. |
+| 📷 **Pictures and videos** | Take pictures and record videos of the 3D view. They are saved beside the chat logs, and the gallery shows the pictures and plays the videos. |
 
 > [!TIP]
 > The movement keys (<kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd>, arrows, <kbd>E</kbd>/<kbd>C</kbd>, <kbd>F</kbd> to fly) work for the selected account even without graphics.

@@ -130,6 +130,7 @@ function fakeAgent(name = "Bot One", id = ME) {
     transform: rec("transform"),
     delete: rec("delete"),
     take: rec("take"),
+    takeCopy: rec("takeCopy"),
     create: rec("create"),
     setName: rec("setName"),
     setDescription: rec("setDescription"),
@@ -528,6 +529,42 @@ test("object_delete sends the account's own object to the Trash (or takes it)", 
   assert.match((await call(ctx, "object_delete", { object: BOX })).text, /may not delete/);
   const tool = (await import("../client/src/mcp/tools.js")).TOOLS.find((t) => t.name === "object_delete");
   assert.equal(tool.destructive, true);
+});
+
+test("object_take_copy puts a copy in the inventory and leaves the object in world", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const box = s.agent.region.objects.get(77);
+  const COPY = "ffffffff-0000-0000-0000-0000000000c0";
+  const item = { id: COPY, parent: "10000000-0000-0000-0000-000000000000", name: "Sign", type: 6, invType: 6, owner: s.agent.agentId, ownerMask: 0x7fffffff };
+  // another item arriving meanwhile is not the copy
+  setTimeout(() => s.agent.emit("inventory-item", { id: NOTE, name: "Readme", type: 7 }, { message: "UpdateCreateInventoryItem" }), 5);
+  setTimeout(() => s.agent.emit("inventory-item", item, { message: "UpdateCreateInventoryItem" }), 10);
+  let r = await call(ctx, "object_take_copy", { object: BOX });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(s.agent.calls.find((c) => c[0] === "takeCopy").slice(2), [[77]]);
+  assert.equal(r.data.item.id, COPY);
+  assert.match(r.data.result, /still in world/);
+  assert.match(r.data.next, new RegExp(`inventory_rez \\{"item": "${COPY}"\\}`));
+  assert.ok(s.agent.region.objects.has(77), "the object stays");
+  assert.ok(!s.agent.calls.some((c) => c[0] === "take" || c[0] === "delete"));
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: took a copy of "Sign"/);
+  // its own, but no-copy
+  s.agent.builder.properties.get(BOX).ownerMask = 0x7fffffff & ~0x8000;
+  assert.match((await call(ctx, "object_take_copy", { object: BOX })).text, /no-copy/);
+  // someone else's: only when the grid says the account may copy it (anyone can copy)
+  s.agent.builder.properties.get(BOX).owner = OTHER;
+  box.ownerId = OTHER;
+  box.flags = 0;
+  assert.match((await call(ctx, "object_take_copy", { object: BOX })).text, /may not copy/);
+  box.flags = 0x8;
+  setTimeout(() => s.agent.emit("inventory-item", item, { message: "UpdateCreateInventoryItem" }), 10);
+  r = await call(ctx, "object_take_copy", { object: BOX });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.item.id, COPY);
+  assert.equal(s.agent.calls.filter((c) => c[0] === "takeCopy").length, 2);
+  const tool = (await import("../client/src/mcp/tools.js")).TOOLS.find((t) => t.name === "object_take_copy");
+  assert.ok(!tool.destructive && !tool.readOnly);
 });
 
 /** A second object of the account's beside the box (local id 78). */

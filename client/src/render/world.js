@@ -79,6 +79,7 @@ export class WorldRenderer {
     this.legacyMaterials = new MaterialManager(agent);
     this.gltf = new GltfMaterialStore((id) => this.assets.materialAsset(id));
     this.pendingShapes = new Set(); // entries to rebuild once a glTF material has loaded
+    this.pbrOn = settings.graphics?.pbr !== false; // draw PBR materials (see setGraphics)
     this.avatars = new Set(); // entries with a rig
     this.assets.maxTextureSize = settings.maxTextureSize || 1024;
     this.assets.setDetail({ lowRes: settings.assetDetail === "low", textures: settings.loadTextures !== false });
@@ -244,6 +245,11 @@ export class WorldRenderer {
   /** Firestorm's graphics options (see render/graphics.js). */
   setGraphics(opts) {
     this.gfx?.apply(opts);
+    // PBR materials on or off: the faces that have one are drawn again, the other way
+    const pbr = opts?.pbr !== false;
+    if (pbr === this.pbrOn) return;
+    this.pbrOn = pbr;
+    for (const e of this.objects.values()) if (e.obj?.extra?.renderMaterials?.length) this.rebuildSoon(e);
   }
 
   setMaxParticles(n) {
@@ -815,6 +821,7 @@ export class WorldRenderer {
    * arrives.
    */
   gltfFor(e, fi) {
+    if (!this.pbrOn) return null; // Settings → 3D graphics → PBR materials
     const rm = e.obj.extra?.renderMaterials;
     if (!rm?.length) return null;
     const r = rm.find((x) => x.face === fi);
@@ -1310,8 +1317,9 @@ export class WorldRenderer {
 
   /**
    * A face with a glTF material (base colour texture and factor, metallic /
-   * roughness, emissive, alpha mode and cutoff, double sided). Normal maps
-   * are left out: textures are shared and decoded as sRGB colour.
+   * roughness, emissive, alpha mode and cutoff, double sided, normal map).
+   * The normal and metallic-roughness maps are data, so they are read as
+   * linear textures (assets.texture's `linear`).
    */
   pbrMaterial(m, face, e, isMesh, ignoreBom = false) {
     const baseTex = m.tex[SLOT.BASE];
@@ -1335,10 +1343,12 @@ export class WorldRenderer {
       envMap: this.pbrEnvironment(),
     });
     const prio = Math.round(this.distanceTo(e));
-    const bind = (id, slot) => {
+    const bind = (id, slot, linear = false) => {
       if (!id) return;
-      const t = this.assets.texture(id, { priority: prio, anchor: this.anchorOf(e) });
+      const t = this.assets.texture(id, { priority: prio, anchor: this.anchorOf(e), linear });
       const set = (tex) => {
+        // a normal map is put on once it has loaded: the grey placeholder would tilt every normal
+        if (slot === "normalMap" && t.state !== "ready") return;
         if (slot === "mr") {
           mat.roughnessMap = tex; // glTF: roughness in green, metalness in blue, as three.js reads them
           mat.metalnessMap = tex;
@@ -1346,10 +1356,11 @@ export class WorldRenderer {
         mat.needsUpdate = true;
       };
       set(t.texture);
-      if (t.state !== "ready") this.assets.texture(id, { onReady: (te) => set(te.texture) });
+      if (t.state !== "ready") this.assets.texture(id, { onReady: (te) => set(te.texture), linear });
     };
     bind(baseTex, "map");
-    bind(m.tex[SLOT.MR], "mr");
+    bind(m.tex[SLOT.MR], "mr", true);
+    bind(m.tex[SLOT.NORMAL], "normalMap", true);
     bind(m.tex[SLOT.EMISSIVE], "emissiveMap");
     if (m.tex[SLOT.EMISSIVE] && !m.emissive.some((c) => c > 0)) mat.emissive.set(0, 0, 0);
     this.materials.set(key, mat);
@@ -2033,11 +2044,11 @@ export class WorldRenderer {
   }
 
   /**
-   * Draw one frame at width × height pixels and return it as a JPEG Blob. The
+   * Draw one frame at width × height pixels and return it as a Blob (a JPEG, or `type`). The
    * caller stops the animation loop first (multi/graphics.js capture) so no
    * frame is presented between drawing and reading the canvas.
    */
-  async snapshot(width, height, quality = 0.85) {
+  async snapshot(width, height, quality = 0.85, type = "image/jpeg") {
     const r = this.renderer;
     const ratio = r.getPixelRatio();
     try {
@@ -2047,7 +2058,7 @@ export class WorldRenderer {
       this.camera.updateProjectionMatrix();
       this.layoutHud(width / height);
       this.frame();
-      const blob = await new Promise((resolve) => this.canvas.toBlob(resolve, "image/jpeg", quality));
+      const blob = await new Promise((resolve) => this.canvas.toBlob(resolve, type, quality));
       if (!blob) throw new Error("the 3D view gave no picture");
       return blob;
     } finally {

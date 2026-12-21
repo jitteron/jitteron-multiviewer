@@ -19,7 +19,7 @@ use tauri::Manager;
 
 /// One path segment the page named (an account or a file): no separators, no
 /// reserved characters, no "." or "..", so it stays inside the log folder.
-fn segment(s: &str) -> Result<String, String> {
+pub(crate) fn segment(s: &str) -> Result<String, String> {
     let mut out: String = s
         .chars()
         .map(|c| if c.is_control() || matches!(c, '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*') { '_' } else { c })
@@ -34,7 +34,7 @@ fn segment(s: &str) -> Result<String, String> {
     Ok(out)
 }
 
-fn root(dir: &str) -> Result<PathBuf, String> {
+pub(crate) fn root(dir: &str) -> Result<PathBuf, String> {
     let p = PathBuf::from(dir.trim());
     if dir.trim().is_empty() || !p.is_absolute() {
         return Err("The chat log folder must be a full path".into());
@@ -84,7 +84,7 @@ fn is_chat_log(p: &Path) -> bool {
     n == 0 || starts_with_stamp(&head[..n])
 }
 
-fn modified_ms(p: &Path) -> u64 {
+pub(crate) fn modified_ms(p: &Path) -> u64 {
     fs::metadata(p)
         .and_then(|m| m.modified())
         .ok()

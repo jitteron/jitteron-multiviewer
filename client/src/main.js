@@ -29,6 +29,9 @@ import { defaultStore } from "./ai/store.js";
 import { ChatLogger } from "./chatlog/logger.js";
 import { canPickFolder, savedFolder } from "./chatlog/store.js";
 import { ChatHistoryUI } from "./ui/chat-history.js";
+import { Capture } from "./gallery/capture.js";
+import { clock } from "./gallery/media.js";
+import { GalleryUI } from "./ui/gallery.js";
 import { payDialog } from "./ui/pay-dialog.js";
 import { FLAGS_TAKES_MONEY } from "./session/agent.js";
 
@@ -107,6 +110,8 @@ function openAiChat(tab, personId) {
   if (personId) aiWindow.openPerson(personId, true);
 }
 const graphics = new GraphicsView($("view-host"), settings);
+let capture = null; // pictures and videos of the 3D view (set up with the chat logs, below)
+let gallery = null;
 // parcel music (see "Parcel music" below)
 let musicId = null; // the account streaming (or asked to: it follows the account from parcel to parcel)
 let audioSession = null; // the account whose sound the 3D view plays
@@ -447,6 +452,7 @@ function renderTop() {
       ? `Move 3D graphics here from ${graphics.session.label} (only one account at a time)`
       : "Turn 3D graphics on for this account (only one account at a time)";
   renderEnvPicker();
+  renderCapture();
   $("search-btn").disabled = !on;
   $("fav-btn").disabled = !on;
   for (const b of document.querySelectorAll("#s-tools [data-panel]")) b.disabled = !on && b.dataset.panel !== "media";
@@ -1516,6 +1522,8 @@ graphics.hooks = {
   saveSettings,
   onEnvironment: () => renderEnvPicker(),
   setMouselook: (on, opts) => setMouselook(on, { ...opts, session: graphics.session }),
+  // the view goes (3D off or moved, logout): a video being recorded ends there and is kept
+  beforeTeardown: () => capture?.recording && stopRecording(),
   onAudio: (audio) => {
     // sounds and parcel media belong to the account with the 3D view; parcel music to one account, 3D or not
     $("media-owner").textContent = audio
@@ -2141,6 +2149,7 @@ const chatLog = new ChatLogger({
   onChange: () => {
     if ($("settings-dialog").open) renderChatLogSettings();
     if (chatHistory?.f.open) chatHistory.renderWhere();
+    if (gallery?.f.open) gallery.refresh();
   },
 });
 const chatHistory = new ChatHistoryUI({ logger: chatLog, openSettings: () => openSettingsAt("chats"), toast: (t, x) => toast(t, x) });
@@ -2148,6 +2157,65 @@ $("chat-history-btn").onclick = () => chatHistory.toggle();
 $("cl-history").onclick = () => {
   $("settings-dialog").close();
   chatHistory.show();
+};
+
+// ---------------------------------------------------------------------------
+// Gallery: pictures and videos of the 3D view, kept in the accounts' folders
+// with the chat logs (gallery/, ui/gallery.js)
+// ---------------------------------------------------------------------------
+capture = new Capture({
+  graphics,
+  logger: chatLog,
+  settings,
+  saveSettings,
+  onChange: () => renderCapture(),
+  onSaved: ({ kind, where }) => {
+    toast(kind === "video" ? "Video saved" : "Picture saved", where, [{ label: "OK" }, { label: "Open gallery", fn: () => gallery.show() }], 5000);
+    gallery.added();
+  },
+});
+gallery = new GalleryUI({ logger: chatLog, capture, openSettings: () => openSettingsAt("chats"), toast: (t, x) => toast(t, x) });
+let recTimer = null;
+/** The picture and record buttons on the view: there while this account has the 3D view, the stop button while recording. */
+function renderCapture() {
+  if (!capture) return;
+  const s = focused();
+  const here = !!s && graphics.session === s && graphics.active;
+  const recording = capture.recording;
+  $("shot-btn").hidden = !here;
+  const rec = $("rec-btn");
+  rec.hidden = !(recording || (here && capture.canRecord));
+  rec.classList.toggle("recording", recording);
+  rec.setAttribute("aria-pressed", String(recording));
+  rec.textContent = recording ? `⏹ ${clock(capture.elapsed)}` : "⏺";
+  rec.title = recording
+    ? `Stop recording${here ? "" : ` the 3D view of ${graphics.session?.label}`} and save the video (Ctrl+Shift+R)`
+    : "Record a video of the 3D view, saved in the gallery (Ctrl+Shift+R)";
+  if (recording && !recTimer) recTimer = setInterval(renderCapture, 500);
+  else if (!recording && recTimer) recTimer = void clearInterval(recTimer);
+}
+function takePicture() {
+  if (!worldFor(focused())) return false;
+  capture.picture().catch((e) => toast("Picture", e.message || String(e)));
+}
+function stopRecording() {
+  capture.stop().then((where) => where === null && toast("Video", "Nothing was recorded: the 3D view drew no frames."), (e) => toast("Video", e.message || String(e)));
+}
+function toggleRecording() {
+  if (capture.recording) return void stopRecording();
+  if (!worldFor(focused())) return false;
+  try {
+    capture.start();
+  } catch (e) {
+    toast("Video", e.message || String(e));
+  }
+}
+$("shot-btn").onclick = () => takePicture();
+$("rec-btn").onclick = () => toggleRecording();
+$("gallery-btn").onclick = () => gallery.toggle();
+$("cl-gallery").onclick = () => {
+  $("settings-dialog").close();
+  gallery.show();
 };
 
 function openSettingsAt(tab) {
@@ -2262,6 +2330,7 @@ $("settings-btn").onclick = () => {
   $("gfx-ao").checked = !!settings.graphics.ambientOcclusion;
   $("gfx-ssr").checked = !!settings.graphics.ssr;
   $("gfx-mirrors").checked = !!settings.graphics.mirrors;
+  $("gfx-pbr").checked = settings.graphics.pbr !== false;
   $("gfx-lights").value = String(settings.graphics.localLights || 0);
   $("max-particles").value = settings.maxParticles;
   $("particles-val").textContent = settings.maxParticles;
@@ -2306,12 +2375,13 @@ const applyGfx = () => {
     ambientOcclusion: $("gfx-ao").checked,
     ssr: $("gfx-ssr").checked,
     mirrors: $("gfx-mirrors").checked,
+    pbr: $("gfx-pbr").checked,
   };
   graphics.applySettings();
   renderEnvPicker();
   saveSettings();
 };
-for (const id of ["set-backend", "tex-size", "asset-detail", "gfx-shadows", "gfx-lights", "environment", "load-textures", "gfx-water", "gfx-ao", "gfx-ssr", "gfx-mirrors", "show-hover", "show-own"]) $(id).onchange = applyGfx;
+for (const id of ["set-backend", "tex-size", "asset-detail", "gfx-shadows", "gfx-lights", "environment", "load-textures", "gfx-water", "gfx-ao", "gfx-ssr", "gfx-mirrors", "gfx-pbr", "show-hover", "show-own"]) $(id).onchange = applyGfx;
 $("max-particles").oninput = () => {
   settings.maxParticles = Number($("max-particles").value);
   $("particles-val").textContent = settings.maxParticles;
@@ -2376,6 +2446,9 @@ const MENU = {
   "CTL I": () => showSide("inventory"), // Inventory
   "CTL_SHIFT G": () => showSide("groups"), // Groups
   "CTL_ALT H": () => chatHistory.toggle(), // Chat history (Ctrl+Shift+L is Unlink)
+  "CTL_ALT G": () => gallery.toggle(), // Gallery
+  "CTL_SHIFT S": () => takePicture(), // Snapshot
+  "CTL_SHIFT R": () => toggleRecording(), // Record a video: start / stop
   "CTL_SHIFT P": () => showSide("profile"), // My profile
   "CTL B": () => toggleBuild(), // Build
   "CTL 1": (s) => buildTool(s, "focus"), // Build: Focus tool

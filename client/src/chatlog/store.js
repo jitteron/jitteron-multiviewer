@@ -7,7 +7,15 @@
 // - BrowserStore: inside the browser (IndexedDB), for any browser.
 // Each has append(account, file, text), list(), read(account, file),
 // search(query, limit) and describe().
+//
+// Pictures and videos of the 3D view (gallery/) are kept in the same place, in
+// the account's folder beside its chat logs: writeMedia(account, file, blob),
+// listMedia(), readMedia(account, file) (a Blob) and deleteMedia(account, file).
 import { invoke } from "../net/platform.js";
+import { isMedia, mimeOf } from "../gallery/media.js";
+
+const enc = encodeURIComponent;
+const MEDIA_PIECE = 4 * 1048576; // a video goes to the desktop app in pieces of this size
 
 /** A name usable as a folder or file name everywhere. */
 export function safeName(s) {
@@ -62,6 +70,22 @@ export class DesktopStore {
   reveal(account = null) {
     return invoke("chatlog_reveal", { dir: this.dir, account });
   }
+  async writeMedia(account, file, blob) {
+    for (let at = 0; at < blob.size || at === 0; at += MEDIA_PIECE) {
+      const bytes = new Uint8Array(await blob.slice(at, at + MEDIA_PIECE).arrayBuffer());
+      const headers = { "x-dir": enc(this.dir), "x-account": enc(account), "x-file": enc(file), "x-append": at ? "1" : "0" };
+      await invoke("media_write", bytes, { headers });
+    }
+  }
+  listMedia() {
+    return invoke("media_list", { dir: this.dir });
+  }
+  async readMedia(account, file) {
+    return new Blob([await invoke("media_read", { dir: this.dir, account, file })], { type: mimeOf(file) });
+  }
+  deleteMedia(account, file) {
+    return invoke("media_delete", { dir: this.dir, account, file });
+  }
   describe() {
     return this.dir;
   }
@@ -106,6 +130,32 @@ export class FolderStore {
   async search(query, limit = 500) {
     return searchFiles(this, await this.list(), query, limit);
   }
+  async writeMedia(account, file, blob) {
+    const dir = await this.root.getDirectoryHandle(account, { create: true });
+    const w = await (await dir.getFileHandle(file, { create: true })).createWritable();
+    await w.write(blob);
+    await w.close();
+  }
+  async listMedia() {
+    const out = [];
+    for await (const [account, h] of this.root.entries()) {
+      if (h.kind !== "directory") continue;
+      for await (const [file, fh] of h.entries()) {
+        if (fh.kind !== "file" || !isMedia(file)) continue;
+        const f = await fh.getFile();
+        out.push({ account, file, size: f.size, modified: f.lastModified });
+      }
+    }
+    return out;
+  }
+  async readMedia(account, file) {
+    const dir = await this.root.getDirectoryHandle(account);
+    const f = await (await dir.getFileHandle(file)).getFile();
+    return f.type ? f : new Blob([f], { type: mimeOf(file) });
+  }
+  async deleteMedia(account, file) {
+    await (await this.root.getDirectoryHandle(account)).removeEntry(file);
+  }
   describe() {
     return `the folder “${this.root.name}” on this computer`;
   }
@@ -116,13 +166,20 @@ const DB = "jitteron-chat-logs";
 let dbPromise = null;
 function db() {
   return (dbPromise ||= new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB, 1);
-    req.onupgradeneeded = () => {
+    const req = indexedDB.open(DB, 2);
+    req.onupgradeneeded = (e) => {
       const d = req.result;
-      const chunks = d.createObjectStore("chunks", { keyPath: "id", autoIncrement: true });
-      chunks.createIndex("key", "key");
-      d.createObjectStore("pending", { keyPath: "id", autoIncrement: true });
-      d.createObjectStore("handles");
+      if (e.oldVersion < 1) {
+        const chunks = d.createObjectStore("chunks", { keyPath: "id", autoIncrement: true });
+        chunks.createIndex("key", "key");
+        d.createObjectStore("pending", { keyPath: "id", autoIncrement: true });
+        d.createObjectStore("handles");
+      }
+      // 2: pictures and videos kept in the browser; `info` has what the gallery lists, without the files
+      if (e.oldVersion < 2) {
+        d.createObjectStore("media");
+        d.createObjectStore("mediaInfo");
+      }
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -134,6 +191,16 @@ function tx(store, mode, fn) {
     const result = fn(t.objectStore(store));
     t.oncomplete = () => resolve(result?.result ?? result);
     t.onerror = () => reject(t.error);
+  }));
+}
+/** One transaction over several stores, for writes that go together. */
+function txAll(stores, fn) {
+  return db().then((d) => new Promise((resolve, reject) => {
+    const t = d.transaction(stores, "readwrite");
+    fn(t);
+    t.oncomplete = () => resolve();
+    t.onerror = () => reject(t.error);
+    t.onabort = () => reject(t.error || new Error("The browser has no room for this file"));
   }));
 }
 const fileKey = (account, file) => `${account}\u0000${file}`;
@@ -170,6 +237,28 @@ export class BrowserStore {
   }
   async search(query, limit = 500) {
     return searchFiles(this, await this.list(), query, limit);
+  }
+  writeMedia(account, file, blob) {
+    const key = fileKey(account, file);
+    return txAll(["media", "mediaInfo"], (t) => {
+      t.objectStore("media").put(blob, key);
+      t.objectStore("mediaInfo").put({ account, file, size: blob.size, modified: Date.now() }, key);
+    });
+  }
+  listMedia() {
+    return tx("mediaInfo", "readonly", (s) => s.getAll());
+  }
+  async readMedia(account, file) {
+    const blob = await tx("media", "readonly", (s) => s.get(fileKey(account, file)));
+    if (!blob) throw new Error(`${file} is not in this browser any more`);
+    return blob;
+  }
+  deleteMedia(account, file) {
+    const key = fileKey(account, file);
+    return txAll(["media", "mediaInfo"], (t) => {
+      t.objectStore("media").delete(key);
+      t.objectStore("mediaInfo").delete(key);
+    });
   }
   describe() {
     return "this browser (Settings → Chat logs can download them)";

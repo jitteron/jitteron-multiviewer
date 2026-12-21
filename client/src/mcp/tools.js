@@ -431,12 +431,16 @@ function uploadAllowed(ctx) {
 // (FLAGS_OBJECT_MODIFY, _YOU_OWNER, _MOVE). The update's own OwnerID is usually
 // empty (Second Life sends it only with sounds), so ownership comes from here
 // or from the properties, never from that field alone.
-const OBJ_MODIFY = 0x4, OBJ_MOVE = 0x100;
+const OBJ_MODIFY = 0x4, OBJ_COPY = 0x8, OBJ_MOVE = 0x100;
 function ownsIt(o, p, a) {
   return ownedBy(o, a.agentId) || p?.owner === a.agentId;
 }
 function mayModify(o, p, a) {
   return !!(o.flags & OBJ_MODIFY) || (p?.owner === a.agentId && !!(p.ownerMask & PERM.MODIFY));
+}
+/** Whether the account may take a copy: the grid says so (its own copyable object, or one anyone may copy). */
+function mayCopy(o, p, a) {
+  return !!(o.flags & OBJ_COPY) || (p?.owner === a.agentId && !!(p.ownerMask & PERM.COPY));
 }
 function ownerName(o, p, a) {
   const id = p?.owner || (o.ownerId && o.ownerId !== NULL_UUID ? o.ownerId : null);
@@ -1259,6 +1263,38 @@ export const TOOLS = [
       return {
         account: accountName(s), object: root.fullId, ...(p?.name ? { name: p.name } : {}),
         result: ok ? (a.take ? "Taken into the inventory." : "Deleted: it is in the Trash.") : "Sent; the grid has not removed it yet (it may not allow it here).",
+      };
+    },
+  },
+  {
+    name: "object_take_copy",
+    title: "Take a copy of an object",
+    description: "Put a copy of a whole object (link set) into the account's inventory (Objects), as the viewer's Take copy does: the object stays where it is. For an object the account owns and may copy, or one whose owner lets anyone copy it. Returns the new inventory item, which inventory_rez can rez.",
+    inputSchema: obj({ account: S.account, object: S.object }, ["object"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const { region, obj: hit } = findObject(ag, a.object);
+      const root = rootOf(region, hit);
+      if (root.pcode === PCODE_AVATAR) fail("That is an avatar or something it wears.");
+      const p = await objectProperties(ag, region, root);
+      if (!mayCopy(root, p, ag)) {
+        fail(ownsIt(root, p, ag)
+          ? "This object is no-copy: a copy can't be taken. object_delete with take: true moves the object itself into the inventory."
+          : `${accountName(s)} may not copy this object (owner ${ownerName(root, p, ag)}).`);
+      }
+      if (!ctx.limit("takecopy", 10)) fail("At most 10 copies a minute.");
+      const name = p?.name ? `"${p.name}"` : root.fullId;
+      // the copy arrives as a new object item, named as the object is
+      const arrived = waitFor(ag, "inventory-item", (it) => it?.type === ASSET.OBJECT && (!p?.name || it.name === p.name), 10000);
+      ag.builder.takeCopy(region, [root.localId]);
+      note(s, `took a copy of ${name}`);
+      const it = (await arrived)?.[0];
+      return {
+        account: accountName(s), object: root.fullId, ...(p?.name ? { name: p.name } : {}),
+        ...(it
+          ? { result: "A copy is in the inventory; the object is still in world.", item: itemView(it), next: `inventory_rez {"item": "${it.id}"} rezzes the copy.` }
+          : { result: "Sent; the grid has not put a copy in the inventory yet (it may not allow copying this object, or something in it is no-copy)." }),
       };
     },
   },

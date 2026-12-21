@@ -37,7 +37,8 @@ export class GraphicsView {
     this.onChange = null; // () => void: attached / detached
     this.audio = null; // sounds and parcel media of the account with the view
     this.rlvView = null; // RLV's camera / vision rules on the view
-    // set by main.js: { saveSettings(), setMouselook(on, opts), onAudio(audio | null), onEnvironment() }
+    // set by main.js: { saveSettings(), setMouselook(on, opts), onAudio(audio | null), onEnvironment(),
+    // beforeTeardown(): the view is about to go, its canvas still there }
     this.hooks = {};
   }
 
@@ -147,6 +148,7 @@ export class GraphicsView {
   }
 
   teardown() {
+    if (this.world) this.hooks.beforeTeardown?.();
     for (const t of this.timers.splice(0)) clearInterval(t);
     this.rlvView?.dispose();
     this.rlvView = null;
@@ -213,6 +215,24 @@ export class GraphicsView {
     } finally {
       clearInterval(tick);
       restore?.();
+      if (this.world === w && !this.paused) {
+        w.lastFrame = performance.now();
+        w.renderer.setAnimationLoop(() => w.frame());
+      }
+    }
+  }
+
+  /**
+   * A picture of the view as it is now, at the size it is drawn, for the
+   * gallery (gallery/capture.js). Resolves to a Blob of `type`.
+   */
+  async photo({ type = "image/jpeg", quality = 0.92 } = {}) {
+    const w = this.world;
+    if (!w || !this.canvas) throw new Error("3D graphics are not drawing for this account");
+    w.renderer.setAnimationLoop(null);
+    try {
+      return await w.snapshot(this.canvas.width, this.canvas.height, quality, type);
+    } finally {
       if (this.world === w && !this.paused) {
         w.lastFrame = performance.now();
         w.renderer.setAnimationLoop(() => w.frame());

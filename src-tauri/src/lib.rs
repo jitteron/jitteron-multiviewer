@@ -10,8 +10,10 @@
 //! - The MCP endpoint for AI agents on 127.0.0.1 ([`mcp`]): the tools run in
 //!   the page; this carries requests to it.
 //! - Chat logs as text files in a folder the user picks ([`chatlog`]).
+//! - Pictures and videos of the 3D view, in the same folder ([`gallery`]).
 
 mod chatlog;
+mod gallery;
 mod mcp;
 
 use std::collections::HashMap;
@@ -191,6 +193,10 @@ pub fn run() {
             chatlog::chatlog_read,
             chatlog::chatlog_search,
             chatlog::chatlog_reveal,
+            gallery::media_write,
+            gallery::media_list,
+            gallery::media_read,
+            gallery::media_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Jitteron Multiviewer");

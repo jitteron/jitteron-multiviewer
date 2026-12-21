@@ -4,6 +4,7 @@ export const SHADOWS = { NONE: 0, SUN: 1, PROJECTORS: 2 };
 
 export const GFX_DEFAULTS = {
   transparentWater: true,
+  pbr: true, // PBR (glTF) materials; off: every face draws its classic texture, and no PBR textures are fetched
   ambientOcclusion: false,
   ssr: false,
   mirrors: false,

@@ -256,7 +256,7 @@ export class AssetManager {
     if (!this.textureCap && capMap.GetTexture) this.textureCap = capMap.GetTexture;
     if (!this.meshCap && (capMap.GetMesh2 || capMap.GetMesh)) this.meshCap = capMap.GetMesh2 || capMap.GetMesh;
     // retry anything that failed for lack of caps
-    for (const [id, e] of this.textures) if (e.state === "nocap") this.loadTexture(id, e);
+    for (const e of this.textures.values()) if (e.state === "nocap") this.loadTexture(e.id, e);
     for (const [id, e] of this.meshes) if (e.state === "nocap") this.loadMesh(id, e);
     for (const [id, e] of this.anims) if (e.state === "nocap") this.loadAnimation(id, e);
   }
@@ -275,10 +275,10 @@ export class AssetManager {
     const texturesOn = !this.loadTextures && textures;
     this.lowRes = !!lowRes;
     this.loadTextures = !!textures;
-    if (texturesOn) for (const [id, e] of this.textures) if (e.state === "skipped") this.loadTexture(id, e);
+    if (texturesOn) for (const e of this.textures.values()) if (e.state === "skipped") this.loadTexture(e.id, e);
     if (sharper) {
-      for (const [id, e] of this.textures) {
-        if (e.state === "ready" && !e.upgrading && e.decodedSize && this.sizeFor(e) > e.decodedSize && Math.max(e.fullWidth || 0, e.fullHeight || 0) > Math.max(e.width, e.height)) this.loadTexture(id, e);
+      for (const e of this.textures.values()) {
+        if (e.state === "ready" && !e.upgrading && e.decodedSize && this.sizeFor(e) > e.decodedSize && Math.max(e.fullWidth || 0, e.fullHeight || 0) > Math.max(e.width, e.height)) this.loadTexture(e.id, e);
       }
       for (const [id, e] of this.meshes) if (e.state === "ready" && e.lowOnly) this.upgradeMesh(id, e);
     }
@@ -359,12 +359,12 @@ export class AssetManager {
 
   /** Textures decoded small for something far away, now close to the camera: fetch and decode them larger. */
   refreshSizes() {
-    for (const [uuid, e] of this.textures) {
+    for (const e of this.textures.values()) {
       if (e.state !== "ready" || e.upgrading || !e.anchors || !e.decodedSize) continue;
       if (Math.max(e.fullWidth || 0, e.fullHeight || 0) <= Math.max(e.width, e.height)) continue;
       const d = this.cameraDistance(e.anchors, e.priority);
       if (d < e.priority) e.priority = d;
-      if (this.sizeFor(e) > e.decodedSize) this.loadTexture(uuid, e);
+      if (this.sizeFor(e) > e.decodedSize) this.loadTexture(e.id, e);
     }
   }
 
@@ -396,13 +396,18 @@ export class AssetManager {
   /**
    * Returns an entry { texture, alpha, listeners } whose `texture` is swapped
    * in place once decoded. `onReady(entry)` fires when the real texture lands.
+   * `linear`: the picture is data, not colour (a PBR normal or
+   * metallic-roughness map): it is kept as its own entry, read without the
+   * sRGB curve.
    */
-  texture(uuid, { onReady, priority = 100, keepPixels = false, url = null, anchor = null } = {}) {
+  texture(uuid, { onReady, priority = 100, keepPixels = false, url = null, anchor = null, linear = false } = {}) {
     if (!uuid || uuid === NULL) uuid = BLANK_TEXTURE;
-    let e = this.textures.get(uuid);
+    if (uuid === BLANK_TEXTURE || uuid === TRANSPARENT_TEXTURE) linear = false;
+    const key = linear ? `${uuid}|linear` : uuid;
+    let e = this.textures.get(key);
     if (!e) {
-      e = { id: uuid, texture: this.placeholder, alpha: "none", state: "new", listeners: new Set(), priority, keepPixels, pixels: null, url };
-      this.textures.set(uuid, e);
+      e = { id: uuid, texture: this.placeholder, alpha: "none", state: "new", listeners: new Set(), priority, keepPixels, pixels: null, url, linear };
+      this.textures.set(key, e);
       if (uuid === BLANK_TEXTURE) {
         e.texture = makeSolid(255, 255, 255, 255);
         e.state = "ready";
@@ -562,7 +567,7 @@ export class AssetManager {
         return;
       }
       const tex = new THREE.DataTexture(r.rgba, r.width, r.height, THREE.RGBAFormat, THREE.UnsignedByteType);
-      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.colorSpace = e.linear ? THREE.NoColorSpace : THREE.SRGBColorSpace;
       tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
       tex.magFilter = THREE.LinearFilter;
       tex.minFilter = THREE.LinearMipmapLinearFilter;

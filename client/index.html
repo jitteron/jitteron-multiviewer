@@ -81,6 +81,9 @@
               <div id="center-top">
                 <nav id="view-actions">
                   <select id="view-env" title="Environment: the region's shared sky, or a fixed time of day for this viewer only" aria-label="Environment" hidden></select>
+                  <button id="shot-btn" title="Take a picture of the 3D view, saved in the gallery (Ctrl+Shift+S)" aria-label="Take a picture" hidden>📷</button>
+                  <button id="rec-btn" title="Record a video of the 3D view, saved in the gallery (Ctrl+Shift+R)" aria-label="Record a video" aria-pressed="false" hidden>⏺</button>
+                  <button id="gallery-btn" title="Gallery: the pictures and videos of every account (Ctrl+Alt+G)" aria-label="Gallery">🖼</button>
                   <button id="gfx-btn" class="gfx" title="3D graphics for this account (only one account at a time)">3D off</button>
                 </nav>
                 <div id="gfx-elsewhere" class="banner" hidden></div>
@@ -467,6 +470,7 @@
                   <label class="check"><input id="gfx-ssr" type="checkbox" /> Screen space reflections</label>
                   <label class="check"><input id="gfx-mirrors" type="checkbox" /> Mirrors</label>
                   <label class="check"><input id="gfx-water" type="checkbox" /> Transparent water</label>
+                  <label class="check" title="Draw PBR (glTF) materials with their textures: base colour, normal, metallic-roughness and emissive. Off: every face shows its classic texture, and the PBR textures are not downloaded."><input id="gfx-pbr" type="checkbox" /> PBR materials</label>
                 </div>
               </div>
             </fieldset>
@@ -564,9 +568,10 @@
                 <p class="hint" id="cl-browser-note"></p>
               </div>
               <p class="hint">Each account gets its own folder. Nearby chat goes to “Nearby chat.txt”, IMs to a file named after the other person, group chats to “Group name (group).txt”.</p>
+              <p class="hint">Pictures and videos of the 3D view (📷 and ⏺ on the view) are kept in the same folders, whether or not chats are saved: “Snapshot <i>date time</i>.jpg” and “Video <i>date time</i>.webm”. The gallery shows them.</p>
             </fieldset>
             <p id="cl-status" class="status small"></p>
-            <div class="row actions"><button id="cl-history" type="button">Open chat history…</button></div>
+            <div class="row actions"><button id="cl-history" type="button">Open chat history…</button><button id="cl-gallery" type="button">Open gallery…</button></div>
           </section>
 
           <section class="dlg-page" data-tab="controls" hidden>
@@ -593,6 +598,9 @@
               <dt>Ctrl+Shift+H</dt><dd>Teleport home</dd>
               <dt>Alt+Shift+U</dt><dd>Hide the interface around the view</dd>
               <dt>Alt+Shift+H</dt><dd>Show / hide HUDs</dd>
+              <dt>Ctrl+Shift+S</dt><dd>Take a picture (3D)</dd>
+              <dt>Ctrl+Shift+R</dt><dd>Record a video: start / stop (3D)</dd>
+              <dt>Ctrl+Alt+G · Ctrl+Alt+H</dt><dd>Gallery · Chat history</dd>
             </dl>
           </section>
         </div>

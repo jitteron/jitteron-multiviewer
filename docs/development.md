@@ -104,6 +104,7 @@ client/
     mcp/                the MCP interface for AI agents
     ai/                 AI chat (Grok)
     chatlog/            saving chats to files
+    gallery/            pictures and videos of the 3D view
     net/ session/ world/ render/ avatar/ audio/ ui/
                         the viewer: protocol, world state, renderer, avatars, sound, windows
 server/                 the relay (Node), for the browser version

@@ -144,7 +144,7 @@ RLV is per account (**Account… → Enable RLV**, from its next login). The Res
 
 | Tab | What it holds |
 | --- | --- |
-| **3D graphics** | Renderer (WebGPU, falling back to WebGL 2), draw distance, texture size, detail, max particles, shadows, point lighting, environment, ambient occlusion, screen space reflections, mirrors, transparent water, floating text, your own name tag |
+| **3D graphics** | Renderer (WebGPU, falling back to WebGL 2), draw distance, texture size, detail, max particles, shadows, point lighting, environment, ambient occlusion, screen space reflections, mirrors, transparent water, PBR materials, floating text, your own name tag |
 | **General** | The draw distance for accounts without graphics, 8 to 256 m (32 m by default). It sets how far around them the simulator sends objects. Shorter uses less bandwidth and memory. |
 | **AI chat** | The AI chat settings every account uses unless it has its own: default xAI key, API address, models, reasoning effort, global context, prices; and the usage and cost of all accounts' AI calls, or one account's |
 | **AI agents** | The MCP address, token and port, copy buttons and **New token** |
@@ -157,6 +157,15 @@ RLV is per account (**Account… → Enable RLV**, from its next login). The Res
 
 - **Desktop app:** in a folder on disk (by default `Documents/Jitteron Multiviewer/Chat logs`).
 - **Browser:** in a folder you pick (Chrome and Edge), or inside the browser.
+
+### Pictures and videos
+
+While an account has the 3D view, two buttons on the view take a picture (**📷**, Ctrl+Shift+S) and start or stop a video recording (**⏺**, Ctrl+Shift+R). The **gallery** (**🖼**, Ctrl+Alt+G) shows the pictures and plays the videos of every account, newest first, and can download or delete them.
+
+- The files are kept where the chat logs are, in the account's folder beside them, whether or not chats are being saved: `Snapshot 2026-12-21 14.03.05.jpg` and `Video 2026-12-21 14.03.05.webm`.
+- A picture is the view at the size it is drawn, as JPEG or PNG (chosen in the gallery).
+- A video is recorded by the browser's `MediaRecorder` (WebM; MP4 where that is all the WebView writes), with the in-world sounds unless that is switched off in the gallery. Parcel music and media are not recorded. The video is held in memory until recording stops, and recording ends by itself when the 3D view is turned off or moved.
+- While another account is on screen the 3D view does not draw, so a recording shows a still picture until you go back.
 
 ## AI features
 
@@ -244,6 +253,7 @@ The desktop app is built with Tauri 2. The page is the same as in the browser. T
 - [`lib.rs`](../src-tauri/src/lib.rs) keeps one UDP socket per session: `udp_open` returns an id, `udp_send` takes it in an `x-udp-id` header and `udp_close` takes it as an argument.
 - [`mcp.rs`](../src-tauri/src/mcp.rs) is the MCP endpoint on `127.0.0.1` (port 8082 by default, set in Settings). Nothing listens unless at least one account has MCP on.
 - [`chatlog.rs`](../src-tauri/src/chatlog.rs) writes chat logs to a local folder. It only writes, reads and searches chat log files.
+- [`gallery.rs`](../src-tauri/src/gallery.rs) keeps pictures and videos in the same folder. It only touches files named and starting as the viewer's own pictures and videos do, and never replaces a file.
 
 macOS needs version 11 or later and asks once for local network access when it connects to a grid on your LAN.
 
@@ -254,3 +264,4 @@ macOS needs version 11 or later and asks once for local network access when it c
 - **The MCP token** gives access to every account with MCP on while the viewer is open. **New token** revokes it.
 - **AI chat** history and memory are stored on your device (IndexedDB). Through the relay, AI chat calls can only go to the hosts in `AI_PROXY_HOSTS`.
 - **Chat logs** are off until you turn them on, and are written only where you choose.
+- **Pictures and videos** are made only when you press the button or key, and are kept in the same place.
