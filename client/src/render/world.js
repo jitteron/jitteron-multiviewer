@@ -18,6 +18,7 @@ import { Graphics, setShadowMask } from "./graphics.js";
 import { ParticleRenderer } from "./particles.js";
 
 const SCENE_QUIET_MS = 1500; // nothing loading for this long: the scene is fully rendered (renderState)
+const SCENE_START_MS = 5000; // and never sooner than this after the view started
 
 const IMG_DEFAULT = "d2114404-dd59-4a4d-8e6c-49359e91bbf0"; // shown on BoM faces whose bake is missing
 const TEXGEN_PLANAR = 1;
@@ -82,8 +83,9 @@ export class WorldRenderer {
     this.gltf = new GltfMaterialStore((id) => this.assets.materialAsset(id));
     this.pendingShapes = new Set(); // entries to rebuild once a glTF material has loaded
     this.pbrOn = settings.graphics?.pbr !== false; // draw PBR materials (see setGraphics)
-    // when something was last loading: the scene is "fully rendered" once nothing has been for a moment
+    // when something was last loading or arriving: the scene is "fully rendered" once nothing has been for a moment
     this.busyAt = performance.now();
+    this.startedAt = this.busyAt;
     this.loadTimer = setInterval(() => this.sampleLoading(), 250); // also while not drawing (another account on screen)
     this.avatars = new Set(); // entries with a rig
     this.assets.maxTextureSize = settings.maxTextureSize || 1024;
@@ -255,7 +257,11 @@ export class WorldRenderer {
     return n;
   }
 
-  /** Something is about to come into view (the camera was moved): not rendered until it has been quiet again. */
+  /**
+   * Something is about to come into view (the camera was moved), or arrived
+   * from the simulator (an object, an avatar's look, land, region settings)
+   * and will ask for textures and meshes: not rendered until it has been quiet again.
+   */
   markBusy() {
     this.busyAt = performance.now();
   }
@@ -263,11 +269,13 @@ export class WorldRenderer {
   /**
    * Whether the scene is fully rendered: nothing is loading and nothing has
    * been for SCENE_QUIET_MS (what arrives asks for more: an object for its
-   * mesh, the mesh for its textures). { rendered, loading }.
+   * mesh, the mesh for its textures). Never in the first SCENE_START_MS: what
+   * is round the avatar is still on its way from the simulator. { rendered, loading }.
    */
   renderState() {
     const loading = this.sampleLoading();
-    return { rendered: !loading && performance.now() - this.busyAt >= SCENE_QUIET_MS, loading };
+    const now = performance.now();
+    return { rendered: !loading && now - this.busyAt >= SCENE_QUIET_MS && now - this.startedAt >= SCENE_START_MS, loading };
   }
 
   /** Firestorm's graphics options (see render/graphics.js). */
@@ -497,6 +505,7 @@ export class WorldRenderer {
   }
 
   updateRegionInfo(region) {
+    this.markBusy();
     const n = this.regionNode(region);
     // water
     if (!n.water) {
@@ -652,6 +661,7 @@ export class WorldRenderer {
   }
 
   terrainChanged(region) {
+    this.markBusy();
     this.dirtyTerrainAround(this.regionNode(region));
   }
 
@@ -663,6 +673,7 @@ export class WorldRenderer {
   }
 
   objectAdded(region, obj) {
+    this.markBusy();
     this.objectUpdated(region, obj, true);
   }
 
@@ -698,6 +709,7 @@ export class WorldRenderer {
     e.obj = obj;
     this.updateTransform(e, true);
     if (teChanged) {
+      this.markBusy(); // new textures or PBR settings (a glTF override) to fetch
       e.shapeKey = null;
       this.updateShape(e);
     }
@@ -1520,6 +1532,7 @@ export class WorldRenderer {
   }
 
   applyAppearance(fullId) {
+    this.markBusy();
     const e = this.avatarEntry(fullId);
     const app = this.agent.appearances?.get(fullId);
     if (!e || !app) return;

@@ -238,10 +238,18 @@ export class AssetManager {
     this.transparent = makeSolid(255, 255, 255, 0);
   }
 
-  /** Downloads and decodes waiting or under way (an MCP picture says when it was taken too early). */
+  /**
+   * Downloads and decodes waiting or under way (an MCP picture says when it
+   * was taken too early; the 3D view's Rendered mark). Textures and meshes
+   * asked for before the region gave its asset capability count too: they
+   * wait for it, not in a queue.
+   */
   pendingCount() {
     const q = (f) => f.items.length + f.active;
-    return q(this.fetches) + q(this.geometryFetches) + this.pool.queue.length + this.pool.jobs.size;
+    let waiting = 0;
+    if (!this.textureCap) for (const e of this.textures.values()) if (e.state === "nocap") waiting++;
+    if (!this.meshCap) for (const e of this.meshes.values()) if (e.state === "nocap") waiting++;
+    return q(this.fetches) + q(this.geometryFetches) + this.pool.queue.length + this.pool.jobs.size + waiting;
   }
 
   setCaps(caps, capMap) {

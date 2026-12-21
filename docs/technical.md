@@ -160,7 +160,7 @@ RLV is per account (**Account… → Enable RLV**, from its next login). The Res
 
 ### The Rendered mark
 
-While an account has the 3D view, a mark at the top right of the view says **Loading 12…** while textures, meshes or materials in view are still loading, and **✓ Rendered** once nothing has been loading for a moment. AI agents see the same flag (see [mcp.md](mcp.md)).
+While an account has the 3D view, a mark at the top right of the view says **Loading 12…** while textures, meshes or materials in view are still loading, and **✓ Rendered** once nothing has been loading or arriving from the simulator for a moment (never in the first 5 seconds after 3D starts). AI agents see the same flag (see [mcp.md](mcp.md)).
 
 ### Pictures and videos
 

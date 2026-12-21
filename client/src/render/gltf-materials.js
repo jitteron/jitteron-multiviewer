@@ -153,7 +153,19 @@ export class GltfMaterialStore {
     this.cache = new Map(); // id -> { promise, value }
   }
 
+  /**
+   * The blank material is built into every viewer, not an asset the grid
+   * serves (fetching it is refused): a face with it and an override draws the
+   * override on the default material.
+   */
+  builtIn(id) {
+    if (this.cache.has(id) || String(id).toLowerCase() !== BLANK_MATERIAL) return;
+    const m = defaultGltfMaterial();
+    this.cache.set(id, { value: m, promise: Promise.resolve(m) });
+  }
+
   get(id) {
+    this.builtIn(id);
     let e = this.cache.get(id);
     if (!e) {
       e = { value: undefined };
@@ -176,6 +188,7 @@ export class GltfMaterialStore {
 
   /** The material if it is loaded (null if it failed), undefined while loading. */
   peek(id) {
+    this.builtIn(id);
     return this.cache.get(id)?.value;
   }
 }

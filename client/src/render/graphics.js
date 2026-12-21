@@ -19,6 +19,7 @@ import { ao } from "three/addons/tsl/display/GTAONode.js";
 import { SHADOWS, GFX_DEFAULTS } from "./gfx-options.js";
 export { SHADOWS, GFX_DEFAULTS };
 
+const _size = new THREE.Vector2();
 const MAX_PROJECTORS = 4;
 const MAX_SHADOWED_PROJECTORS = 2;
 const LIGHT_RANGE = 64; // metres from the camera
@@ -65,6 +66,7 @@ export class Graphics {
     this.points = [];
     this.spots = [];
     this.pipeline = null;
+    this.canvasSize = new THREE.Vector2(); // the drawing size the post passes last drew to the canvas at
     this.tick = 0;
     this.waterMats = new Set();
   }
@@ -155,11 +157,24 @@ export class Graphics {
     const pipeline = new THREE.RenderPipeline(renderer);
     pipeline.outputNode = out;
     this.pipeline = pipeline;
+    this.canvasSize.set(0, 0); // its first frame draws the scene straight to the canvas first (render)
   }
 
   render() {
-    if (this.pipeline) this.pipeline.render();
-    else this.w.renderer.render(this.w.scene, this.w.camera);
+    const r = this.w.renderer;
+    if (!this.pipeline) return r.render(this.w.scene, this.w.camera);
+    // With the post passes (ambient occlusion, reflections) only their last
+    // pass draws to the canvas. In WebView2 (the desktop app on Windows) that
+    // draws nothing, and the view stays transparent, until the canvas has had
+    // one ordinary frame at its size: after 3D is turned on, the pane or window
+    // is resized, or a picture is drawn at its own size. So draw the scene
+    // straight to the canvas once then; the passes draw over it in this frame.
+    const s = r.getDrawingBufferSize(_size);
+    if (!s.equals(this.canvasSize)) {
+      this.canvasSize.copy(s);
+      r.render(this.w.scene, this.w.camera);
+    }
+    this.pipeline.render();
   }
 
   // ---- water -----------------------------------------------------------------

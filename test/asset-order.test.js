@@ -180,3 +180,14 @@ test("low detail meshes: a low LOD block, then only the high LOD block on upgrad
   assert.equal((await am.mesh("m")).lod, "high_lod");
   assert.deepEqual(am.caps.calls.slice(2), ["0-4095", `${h}-${h + 99}`]);
 });
+
+test("textures asked for before the region gives its asset capability count as still loading", async () => {
+  const am = new AssetManager(); // no texture cap yet
+  assert.equal(am.pendingCount(), 0);
+  am.texture("0123abcd-0123-4567-89ab-0123456789ab");
+  am.texture("0123abcd-0123-4567-89ab-0123456789ac", { linear: true });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.equal(am.pendingCount(), 2, "waiting for the capability is not done");
+  am.textureCap = "http://sim.example/cap"; // once it is there they are fetched, and queued
+  assert.equal(am.pendingCount(), 0);
+});

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { fromNotation, toBinary } from "../client/src/net/llsd.js";
-import { parseGltfJson, parseMaterialAsset, applyOverride, parseOverrideMessage, gltfTransformUV, defaultGltfMaterial, GLTF_ALPHA, SLOT } from "../client/src/render/gltf-materials.js";
+import { parseGltfJson, parseMaterialAsset, applyOverride, parseOverrideMessage, gltfTransformUV, defaultGltfMaterial, GltfMaterialStore, BLANK_MATERIAL, GLTF_ALPHA, SLOT } from "../client/src/render/gltf-materials.js";
 import { bomAlpha, ALPHA_MODE } from "../client/src/render/materials.js";
 
 const A = "0249d2da-271b-995f-63ef-dee5bf73e943";
@@ -127,4 +127,17 @@ test("Bakes on Mesh faces draw the bake's alpha by their own alpha mode", () => 
   assert.deepEqual(bomAlpha("blend", { mode: ALPHA_MODE.EMISSIVE, cutoff: 0 }), { alphaTest: 0, transparent: false });
   // soft layers (lashes, makeup): blended
   assert.deepEqual(bomAlpha("blend", { mode: ALPHA_MODE.BLEND, cutoff: 0 }), { alphaTest: 0, transparent: true });
+});
+
+test("the blank material is built in: it is not fetched, and a face with it draws its override", async () => {
+  const fetched = [];
+  const store = new GltfMaterialStore(async (id) => (fetched.push(id), Promise.reject(new Error("HTTP 403"))));
+  assert.deepEqual(store.peek(BLANK_MATERIAL), defaultGltfMaterial(), "ready at once, before any download");
+  assert.deepEqual(await store.get(BLANK_MATERIAL), defaultGltfMaterial());
+  assert.deepEqual(fetched, []);
+  const A = "aaaaaaaa-0000-0000-0000-000000000001";
+  assert.equal(applyOverride(store.peek(BLANK_MATERIAL), { tex: [A] }).tex[SLOT.BASE], A);
+  // any other material is still fetched
+  assert.equal(await store.get("bbbbbbbb-0000-0000-0000-000000000002"), null);
+  assert.deepEqual(fetched, ["bbbbbbbb-0000-0000-0000-000000000002"]);
 });
