@@ -4,3 +4,6 @@ server/data/
 # app installers from npm run app:build:windows / app:build:linux
 release/
 dist/
+
+# installed packages (npm install)
+node_modules/
