@@ -35,6 +35,22 @@ test("encode/decode roundtrip with acks", () => {
   assert.equal(new TextDecoder().decode(d.blocks.ChatData[0].Message).replace(/\0$/, ""), "hello world");
 });
 
+test("teleport offers go to the simulator as StartLure (not a lure IM)", async () => {
+  const { Agent } = await import("../client/src/session/agent.js");
+  const sent = [];
+  const me = { agentId: "11111111-2222-3333-4444-555555555555", sessionId: "00000000-0000-0000-0000-000000000001", region: { circuit: { send: (name, blocks, reliable) => sent.push({ name, blocks, reliable }) } } };
+  const to = "aaaaaaaa-2222-3333-4444-555555555555";
+  Agent.prototype.offerTeleport.call(me, to, "x".repeat(400));
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].name, "StartLure");
+  assert.ok(sent[0].reliable);
+  const d = codec.decodePacket(codec.buildPacket("StartLure", sent[0].blocks, 1, { reliable: true }));
+  assert.equal(d.blocks.TargetData[0].TargetID, to);
+  assert.equal(d.blocks.Info[0].LureType, 0);
+  assert.equal(d.blocks.Info[0].Message.length, 255, "cut to fit, with its terminating zero");
+  assert.equal(d.blocks.Info[0].Message[254], 0);
+});
+
 test("variable blocks and quaternions", () => {
   const pkt = codec.buildPacket("AgentUpdate", { AgentData: { BodyRotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2], CameraCenter: [1, 2, 3], ControlFlags: 0x2001 } }, 1);
   const d = codec.decodePacket(pkt);

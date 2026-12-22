@@ -1284,8 +1284,21 @@ export class Agent extends Emitter {
     this.sendIM(im.fromId, "", { dialog: IM.LURE_DECLINED, sessionId: im.sessionId });
   }
 
+  /**
+   * Offer someone a teleport to here. Like the desktop viewer: StartLure to the
+   * simulator, which makes the offer (an IM with its own lure id) and sends it
+   * on; a lure IM sent by the viewer itself is not one the grid lets them accept.
+   */
   offerTeleport(toId, message = "Join me!") {
-    this.sendIM(toId, message, { dialog: IM.LURE_USER, sessionId: uuidXor(this.agentId, toId) });
+    const ids = (Array.isArray(toId) ? toId : [toId]).filter(Boolean);
+    if (!ids.length || !this.region?.circuit) return;
+    // Variable 1: at most 255 bytes, with its terminating zero
+    const text = stringToBytes(new TextDecoder().decode(stringToBytes(message || "", false).slice(0, 254)).replace(/\uFFFD$/, ""));
+    this.region.circuit.send("StartLure", {
+      AgentData: { AgentID: this.agentId, SessionID: this.sessionId },
+      Info: { LureType: 0, Message: text },
+      TargetData: ids.map((TargetID) => ({ TargetID })),
+    }, true);
   }
 
   /** Answer a friendship offer (the IM's session id is the transaction). */
