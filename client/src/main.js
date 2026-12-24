@@ -2641,10 +2641,12 @@ function applyMovement(dt) {
     c |= flag;
     moved = true;
   };
+  // the turn keys: TURN_* and, as the desktop viewer sends, YAW_* (a script's CONTROL_ROT_LEFT / _RIGHT)
   const turn = (dir) => {
     if (!a.sitting) a.bodyYaw += dir * 2.0 * dt;
-    control(dir > 0 ? CONTROL.TURN_LEFT : CONTROL.TURN_RIGHT);
+    control(dir > 0 ? CONTROL.TURN_LEFT | CONTROL.YAW_POS : CONTROL.TURN_RIGHT | CONTROL.YAW_NEG);
   };
+  const turnGrabbed = () => [CONTROL.TURN_LEFT, CONTROL.TURN_RIGHT, CONTROL.YAW_POS, CONTROL.YAW_NEG].some(grabbed);
   // sitting: the keys move the camera, unless a script (a vehicle, say) took them
   const sitOr = (flag, camFn) => (grabbed(flag) || !world ? control(flag) : camFn());
   const orbit = (dir) => world?.orbitCamera(dir * ORBIT_RATE * dt, 0);
@@ -2675,8 +2677,8 @@ function applyMovement(dt) {
       case "pan_down": pan(0, 1); break;
       case "roll_left": if (world) world.cam.roll -= ROLL_RATE * dt; break;
       case "roll_right": if (world) world.cam.roll += ROLL_RATE * dt; break;
-      case "spin_around_cw_sitting": grabbed(CONTROL.TURN_LEFT) || grabbed(CONTROL.TURN_RIGHT) ? turn(1) : orbit(1); break;
-      case "spin_around_ccw_sitting": grabbed(CONTROL.TURN_LEFT) || grabbed(CONTROL.TURN_RIGHT) ? turn(-1) : orbit(-1); break;
+      case "spin_around_cw_sitting": turnGrabbed() ? turn(1) : orbit(1); break;
+      case "spin_around_ccw_sitting": turnGrabbed() ? turn(-1) : orbit(-1); break;
       case "move_forward_sitting": sitOr(CONTROL.AT_POS, () => zoom(1)); break;
       case "move_backward_sitting": sitOr(CONTROL.AT_NEG, () => zoom(-1)); break;
       case "spin_over_sitting": sitOr(CONTROL.UP_POS, () => pitch(1)); break;

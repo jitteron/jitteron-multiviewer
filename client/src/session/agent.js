@@ -37,6 +37,9 @@ export const CONTROL = {
   LEFT_NEG: 0x8,
   UP_POS: 0x10,
   UP_NEG: 0x20,
+  // turning: scripts see these as CONTROL_ROT_LEFT / CONTROL_ROT_RIGHT
+  YAW_POS: 0x100,
+  YAW_NEG: 0x200,
   FAST_AT: 0x400,
   FLY: 0x2000,
   STOP: 0x4000,
