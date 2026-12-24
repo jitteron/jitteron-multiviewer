@@ -270,6 +270,24 @@ export class Builder {
     }
   }
 
+  /**
+   * Change an item a prim already holds (as parseTaskInventory gives it), such as
+   * its next owner's permissions: UpdateTaskInventory with the item as it is, as
+   * the desktop viewer sends it from an item's properties in the Content tab.
+   */
+  updateContent(region, localId, it) {
+    this.circuit(region).send("UpdateTaskInventory", {
+      AgentData: this.ad(),
+      UpdateData: { LocalID: localId, Key: 0 },
+      InventoryData: {
+        ItemID: it.itemId, FolderID: it.parent || NULL_UUID, CreatorID: it.creator || NULL_UUID, OwnerID: it.owner || this.agent.agentId, GroupID: it.group || NULL_UUID,
+        BaseMask: it.baseMask >>> 0, OwnerMask: it.ownerMask >>> 0, GroupMask: it.groupMask >>> 0, EveryoneMask: it.everyoneMask >>> 0, NextOwnerMask: it.nextOwnerMask >>> 0,
+        GroupOwned: false, TransactionID: NULL_UUID, Type: it.type, InvType: TASK_INV_TYPE[it.invType] ?? it.type, Flags: it.flags >>> 0, SaleType: 0, SalePrice: 0,
+        Name: stringToBytes(it.name), Description: stringToBytes(it.desc || ""), CreationDate: it.created || 0, CRC: 0,
+      },
+    }, true);
+  }
+
   /** Save new source into a script inside a prim (UpdateScriptTask): resolves to { compiled, errors }. */
   async saveTaskScript(region, objectId, itemId, text, { running = true, mono = true } = {}) {
     const cap = (region || this.agent.region)?.caps?.UpdateScriptTask;
@@ -300,6 +318,9 @@ export class Builder {
     return out;
   }
 }
+
+/** A task inventory's inv_type names (llinventorytype.cpp) as numbers. */
+export const TASK_INV_TYPE = { texture: 0, sound: 1, callcard: 2, landmark: 3, object: 6, notecard: 7, category: 8, root: 9, script: 10, snapshot: 15, attach: 17, wearable: 18, animation: 19, gesture: 20, mesh: 22, settings: 25, material: 26 };
 
 /** ObjectPermissions fields (llpermissionsflags.h) and permission bits. */
 export const PERM_FIELD = { BASE: 0x01, OWNER: 0x02, GROUP: 0x04, EVERYONE: 0x08, NEXT_OWNER: 0x10 };

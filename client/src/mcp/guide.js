@@ -192,6 +192,11 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   the object in world: for one the account owns and may copy, or one anyone
   may copy. It returns the new item, which \`inventory_rez\` rezzes.
   \`object_edit\` sets a name or description.
+- \`object_permissions\` sets what the next owner may do (modify, copy,
+  transfer) on every prim of an object the account owns and on every item in
+  them; take a copy afterwards to have it so in the inventory.
+  \`inventory_give\` offers an inventory item to an avatar (UUID or name);
+  they accept or decline it, and get it with its next-owner permissions.
 
 ## Link sets
 

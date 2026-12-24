@@ -1208,3 +1208,82 @@ test("the relay passes /mcp to the page whose token it carries, and uploads by r
     server.close();
   }
 });
+
+test("object_permissions sets the next owner's permissions on every prim and on the items in them", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const ag = s.agent;
+  const sent = [];
+  ag.builder.setPermissions = (r, ids, field, on, mask) => sent.push(["perm", ids, field, on, mask]);
+  ag.builder.content.set(77, [
+    { itemId: "99999999-0000-0000-0000-000000000001", parent: BOX, name: "Boat", type: 10, invType: "script", owner: ME, baseMask: 0x7fffffff, ownerMask: 0x7fffffff, nextOwnerMask: 0x82000 },
+    { itemId: "99999999-0000-0000-0000-000000000002", parent: BOX, name: "row", type: 20, invType: "animation", owner: ME, baseMask: 0x7fffffff, ownerMask: 0x7fffffff, nextOwnerMask: 0x8a000 },
+    // its creator allowed no modify: it can't give more
+    { itemId: "99999999-0000-0000-0000-000000000003", parent: BOX, name: "Bought", type: 7, invType: "notecard", owner: ME, baseMask: 0x8a000, ownerMask: 0x8a000, nextOwnerMask: 0x82000 },
+    // already full
+    { itemId: "99999999-0000-0000-0000-000000000004", parent: BOX, name: "Full", type: 7, invType: "notecard", owner: ME, baseMask: 0x7fffffff, ownerMask: 0x7fffffff, nextOwnerMask: 0x8e000 },
+  ]);
+  ag.builder.updateContent = (r, localId, it) => {
+    sent.push(["update", localId, it.itemId, it.nextOwnerMask]);
+    const list = ag.builder.content.get(localId);
+    Object.assign(list.find((x) => x.itemId === it.itemId), { nextOwnerMask: it.nextOwnerMask });
+  };
+  // the grid answers a fresh select with the new properties
+  ag.builder.select = (r, ids) => setTimeout(() => ag.emit("object-properties-full", { id: BOX, name: "Sign", owner: ME, ownerMask: 0x7fffffff, nextOwnerMask: 0x8e000 }), 5);
+  let r = await call(ctx, "object_permissions", { object: BOX, modify: true, copy: true, transfer: true });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(sent[0], ["perm", [77], 0x10, true, 0x4000 | 0x8000 | 0x2000]);
+  const updates = sent.filter((x) => x[0] === "update");
+  assert.deepEqual(updates.map((x) => [x[2].slice(-1), x[3]]), [["1", 0x8e000], ["2", 0x8e000], ["3", 0x8a000]]);
+  assert.equal(r.data.nextOwner, "modify, copy, transfer");
+  assert.deepEqual(r.data.contents.map((x) => [x.name, x.nextOwner]), [["Boat", "modify, copy, transfer"], ["row", "modify, copy, transfer"], ["Bought", "copy, transfer"]]);
+  assert.match(r.data.note, /1 item\(s\) did not take/);
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: set the next owner's permissions of "Sign" and 3 items/);
+  // turning one off
+  sent.length = 0;
+  r = await call(ctx, "object_permissions", { object: BOX, modify: false, contents: false });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(sent, [["perm", [77], 0x10, false, 0x4000]]);
+  assert.match((await call(ctx, "object_permissions", { object: BOX })).text, /Give modify, copy and\/or transfer/);
+  // someone else's object
+  ag.builder.properties.get(BOX).owner = OTHER;
+  ag.region.objects.get(77).flags = 0;
+  assert.match((await call(ctx, "object_permissions", { object: BOX, copy: true })).text, /may not modify/);
+});
+
+test("inventory_give offers an item to an avatar by id, known name or people search", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const ag = s.agent;
+  const BOAT = "abcdef00-0000-0000-0000-0000000000b0";
+  const SILJE = "51111111-0000-0000-0000-000000000005";
+  ag.inventory.items.set(BOAT, { id: BOAT, parent: "10000000-0000-0000-0000-000000000000", name: "Boat", type: 6, invType: 6, owner: ME, ownerMask: 0x7fffffff, nextOwnerMask: 0x8e000 });
+  ag.inventory.give = (to, it) => ag.calls.push(["give", to, it.id]);
+  ag.directory = {
+    people(text, start, onUpdate) {
+      ag.calls.push(["people", text]);
+      setTimeout(() => onUpdate([{ id: "71111111-0000-0000-0000-000000000007", name: "Siljje Starchilde" }, { id: SILJE, name: "Siljje Starchild" }], false), 5);
+      return () => ag.calls.push(["people-stop"]);
+    },
+  };
+  let r = await call(ctx, "inventory_give", { item: BOAT, to: "Siljje Starchild" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(ag.calls.find((c) => c[0] === "give"), ["give", SILJE, BOAT]);
+  assert.equal(r.data.nextOwner, "modify, copy, transfer");
+  assert.match(r.data.note, /copy stays/);
+  assert.ok(ag.calls.some((c) => c[0] === "people-stop"));
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: offered "Boat"/);
+  // a name it knows needs no search; a UUID neither
+  const searches = ag.calls.filter((c) => c[0] === "people").length;
+  r = await call(ctx, "inventory_give", { item: BOAT, to: "jane resident" });
+  assert.equal(r.data.id, OTHER);
+  r = await call(ctx, "inventory_give", { item: BOAT, to: OTHER.toUpperCase() });
+  assert.equal(r.data.id, OTHER);
+  assert.equal(ag.calls.filter((c) => c[0] === "people").length, searches);
+  // nobody by that name; itself; no-transfer
+  ag.directory.people = (text, start, onUpdate) => (setTimeout(() => onUpdate([{ id: SILJE, name: "Someone Else" }], true), 5), () => {});
+  assert.match((await call(ctx, "inventory_give", { item: BOAT, to: "Nobody Here" })).text, /No one called "Nobody Here".*Someone Else/);
+  assert.match((await call(ctx, "inventory_give", { item: BOAT, to: ME })).text, /this account itself/);
+  ag.inventory.items.get(BOAT).ownerMask = 0x7fffffff & ~0x2000;
+  assert.match((await call(ctx, "inventory_give", { item: BOAT, to: OTHER })).text, /no-transfer/);
+});

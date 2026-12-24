@@ -81,7 +81,7 @@ export function parseTaskInventory(text) {
     if (depth === 0) {
       if (key === "inv_item") {
         inItem = true;
-        cur = { itemId: NULL_UUID, assetId: NULL_UUID, type: -1, typeName: "", invType: "", name: "", desc: "", creator: NULL_UUID, owner: NULL_UUID, lastOwner: NULL_UUID, group: NULL_UUID, baseMask: 0, ownerMask: 0, groupMask: 0, everyoneMask: 0, nextOwnerMask: 0, flags: 0, created: 0 };
+        cur = { itemId: NULL_UUID, parent: NULL_UUID, assetId: NULL_UUID, type: -1, typeName: "", invType: "", name: "", desc: "", creator: NULL_UUID, owner: NULL_UUID, lastOwner: NULL_UUID, group: NULL_UUID, baseMask: 0, ownerMask: 0, groupMask: 0, everyoneMask: 0, nextOwnerMask: 0, flags: 0, created: 0 };
       }
       continue;
     }
@@ -90,6 +90,7 @@ export function parseTaskInventory(text) {
     const hex = (v) => parseInt(v, 16) >>> 0;
     switch (key) {
       case "item_id": cur.itemId = lc(val); break;
+      case "parent_id": cur.parent = lc(val); break;
       case "asset_id": cur.assetId = lc(val); break;
       case "shadow_id": break; // encrypted asset id (no-mod items): never decoded
       case "type": cur.typeName = val; cur.type = ASSET_TYPE_BY_NAME[val] ?? -1; break;

@@ -12,7 +12,7 @@
 //   viewer.login(session) / logout(session)
 import { PCODE_AVATAR, PCODE_PRIM, ownedBy } from "../world/objects.js";
 import { ASSET, itemKind } from "../session/inventory.js";
-import { PRIM_TYPES } from "../session/build.js";
+import { PRIM_TYPES, PERM_FIELD } from "../session/build.js";
 import { BLANK_MATERIAL, PBR_TEXTURES, editOverride, describeOverride, overrideToJson } from "../render/gltf-materials.js";
 import { sameName } from "../multi/accounts.js";
 import { parcelAt, ownershipAt, flagNames } from "../world/parcels.js";
@@ -347,7 +347,7 @@ async function contentsOf(ag, region, o) {
 }
 
 function contentView(it) {
-  return { item: it.itemId, name: it.name, kind: itemKind({ type: it.type, invType: it.invType === "snapshot" ? 15 : 0 }), perms: permsText(it.ownerMask >>> 0), ...(it.desc ? { description: it.desc } : {}) };
+  return { item: it.itemId, name: it.name, kind: itemKind({ type: it.type, invType: it.invType === "snapshot" ? 15 : 0 }), perms: permsText(it.ownerMask >>> 0), ...(it.nextOwnerMask !== undefined ? { nextOwner: permsText(it.nextOwnerMask >>> 0) } : {}), ...(it.desc ? { description: it.desc } : {}) };
 }
 
 /** A content item by item id or (exact, then case-blind) name. */
@@ -416,6 +416,48 @@ async function objectProperties(a, region, o) {
   const r = await got;
   a.builder.deselect(region, [o.localId]);
   return r?.[0] || null;
+}
+
+/** The object's properties as the grid has them now (asks again, never the cached copy). */
+async function freshProperties(a, region, o) {
+  const got = waitFor(a, "object-properties-full", (p) => p.id === o.fullId, 5000);
+  a.builder.select(region, [o.localId]);
+  const r = await got;
+  a.builder.deselect(region, [o.localId]);
+  return r?.[0] || propsOf(a, o);
+}
+
+/**
+ * An avatar's id from `to`: a UUID, a name the account knows, else the name looked
+ * up in people search (only an exact match counts).
+ */
+async function avatarId(ag, ref) {
+  const str = String(ref ?? "").trim();
+  if (!str) fail("Give `to`: the avatar's UUID or name.");
+  if (UUID.test(str)) return str.toLowerCase();
+  const known = [...ag.names].find(([, n]) => sameName(n, str));
+  if (known) return known[0];
+  if (!ag.directory?.people) fail(`"${str}" is not a name this account knows: use their UUID.`);
+  const results = await new Promise((resolve) => {
+    let stop = null;
+    let over = false;
+    const finish = (res) => {
+      if (over) return;
+      over = true;
+      clearTimeout(t);
+      stop?.();
+      resolve(res);
+    };
+    const t = setTimeout(() => finish([]), 10000);
+    stop = ag.directory.people(str, 0, (res, done) => {
+      if (res.some((r) => sameName(r.name, str)) || done) finish([...res]);
+    });
+    if (over) stop?.();
+  });
+  const hit = results.find((r) => sameName(r.name, str));
+  if (!hit) fail(`No one called "${str}" was found in people search${results.length ? ` (it found ${results.slice(0, 5).map((r) => r.name).join(", ")})` : ""}: use their UUID.`);
+  ag.names?.set?.(hit.id.toLowerCase(), hit.name);
+  return hit.id.toLowerCase();
 }
 
 /** Say in the account's chat what the agent did, so the user can follow it. */
@@ -521,7 +563,7 @@ async function look(a, ctx) {
 // inventory
 // ---------------------------------------------------------------------------
 function itemView(it) {
-  return { id: it.id, name: it.name, kind: itemKind(it), ...(it.created > 0 ? { acquired: new Date(it.created * 1000).toISOString() } : {}), ...(it.assetId && it.assetId !== NULL_UUID && (it.type === ASSET.TEXTURE || it.type === ASSET.MATERIAL) ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0) };
+  return { id: it.id, name: it.name, kind: itemKind(it), ...(it.created > 0 ? { acquired: new Date(it.created * 1000).toISOString() } : {}), ...(it.assetId && it.assetId !== NULL_UUID && (it.type === ASSET.TEXTURE || it.type === ASSET.MATERIAL) ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0), ...(it.nextOwnerMask !== undefined ? { nextOwner: permsText(it.nextOwnerMask >>> 0) } : {}) };
 }
 
 async function folderByPath(inv, path) {
@@ -1540,6 +1582,92 @@ export const TOOLS = [
       note(s, `removed "${it.name}" from ${label}`);
       const got = await contentsWhen(ag, region, o, (list) => !list.some((x) => x.itemId === it.itemId));
       return { account: accountName(s), object: root.fullId, prim: o.localId, link, removed: it.name, ...(got.ok ? {} : { note: "Sent; the grid still lists it after 8 s." }) };
+    },
+  },
+  // ---- permissions and giving ---------------------------------------------------
+  {
+    name: "object_permissions",
+    title: "Set what the next owner may do",
+    description: "Set the next owner's permissions on an object the account owns, as the build tool's General tab does: on every prim of its link set and, unless `contents` is false, on every item its prims hold (scripts, animations, sounds, textures, objects…). `modify`, `copy`, `transfer`: true or false; left out, unchanged. All three true makes it full permission. Nothing can give more than its creator allowed (its base permissions). This changes the object in world: object_take_copy then puts it in the inventory that way, for inventory_give.",
+    inputSchema: obj({
+      account: S.account, object: S.object, modify: { type: "boolean" }, copy: { type: "boolean" }, transfer: { type: "boolean" },
+      contents: { type: "boolean", description: "Also every item in its prims (default true)." },
+    }, ["object"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const keys = ["modify", "copy", "transfer"].filter((k) => a[k] !== undefined);
+      if (!keys.length) fail("Give modify, copy and/or transfer: true or false.");
+      const { ag, region, root, p, label } = await editablePrim(s, { ...a, link: undefined }, ctx, false);
+      if (!ownsIt(root, p, ag)) fail(`Only its owner sets an object's permissions: this is ${ownerName(root, p, ag)}'s.`);
+      if (!ctx.limit("perms", 10)) fail("At most 10 permission changes a minute.");
+      let on = 0, off = 0;
+      for (const k of keys) {
+        if (a[k]) on |= PERM[k.toUpperCase()];
+        else off |= PERM[k.toUpperCase()];
+      }
+      const prims = primsOf(region, root);
+      const ids = prims.map((x) => x.localId);
+      if (on) ag.builder.setPermissions(region, ids, PERM_FIELD.NEXT_OWNER, true, on);
+      if (off) ag.builder.setPermissions(region, ids, PERM_FIELD.NEXT_OWNER, false, off);
+      const sent = [];
+      if (a.contents !== false) {
+        for (const o of prims) {
+          for (const it of await contentsOf(ag, region, o)) {
+            if (it.owner && it.owner !== ag.agentId) continue;
+            const next = ((((it.nextOwnerMask >>> 0) | on) & ~off) & (it.baseMask >>> 0)) >>> 0;
+            if (next === it.nextOwnerMask >>> 0) continue;
+            ag.builder.updateContent(region, o.localId, { ...it, nextOwnerMask: next });
+            sent.push({ o, itemId: it.itemId, name: it.name });
+          }
+        }
+      }
+      note(s, `set the next owner's permissions of ${label}${sent.length ? ` and ${sent.length} item${sent.length === 1 ? "" : "s"} in it` : ""}`);
+      // what the grid holds now
+      await sleep(1500);
+      const fresh = await freshProperties(ag, region, root);
+      const items = [];
+      for (const o of [...new Set(sent.map((x) => x.o))]) {
+        const now = await contentsOf(ag, region, o);
+        for (const x of sent.filter((y) => y.o === o)) {
+          const it = now.find((y) => y.itemId === x.itemId) || now.find((y) => y.name === x.name);
+          items.push({ link: prims.indexOf(o) + 1, name: x.name, nextOwner: it ? permsText(it.nextOwnerMask >>> 0) : "not seen again" });
+        }
+      }
+      const short = items.filter((x) => (on & PERM.MODIFY && !/modify/.test(x.nextOwner)) || (on & PERM.COPY && !/copy/.test(x.nextOwner)) || (on & PERM.TRANSFER && !/transfer/.test(x.nextOwner)));
+      return {
+        account: accountName(s), object: root.fullId, ...(fresh?.name ? { name: fresh.name } : {}), prims: prims.length,
+        nextOwner: fresh?.nextOwnerMask !== undefined ? permsText(fresh.nextOwnerMask >>> 0) : "the grid did not say",
+        contents: items,
+        ...(short.length ? { note: `${short.length} item(s) did not take every permission asked for: their creator did not allow it, or the grid has not updated them yet (object_contents shows them).` } : {}),
+        next: "object_take_copy puts it in the inventory with these permissions.",
+      };
+    },
+  },
+  {
+    name: "inventory_give",
+    title: "Give an inventory item to someone",
+    description: "Offer an item from the account's inventory (`item`: an id from inventory_list) to an avatar (`to`: their UUID, or their name: someone the account knows, else looked up in people search, exact matches only), as dragging it onto their profile does. They get an offer to accept or decline. A copyable item stays in the inventory too; a no-copy one leaves it; a no-transfer one can't be given. They get it with its next-owner permissions (inventory_list shows them as nextOwner). Give only what the user asked for, to the people they named.",
+    inputSchema: obj({ account: S.account, item: { type: "string" }, to: { type: "string" } }, ["item", "to"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const inv = ag.inventory;
+      if (!inv?.root) fail("This account's inventory is not loaded.");
+      let it = findItem(inv, a.item);
+      if (it.type === ASSET.LINK) it = inv.resolve(it) || fail("That is a link whose item is not loaded: list the folder it points to first.");
+      if (it.owner && it.owner !== ag.agentId) fail("That item is in the Library, not the account's inventory.");
+      if (!(it.ownerMask & PERM.TRANSFER)) fail(`"${it.name}" is no-transfer: it can't be given.`);
+      const id = await avatarId(ag, a.to);
+      if (id === ag.agentId) fail("That is this account itself.");
+      if (!ctx.limit("give", 10)) fail("At most 10 items given a minute.");
+      const copy = !!(it.ownerMask & PERM.COPY);
+      inv.give(id, it);
+      note(s, `offered "${it.name}" to ${ag.nameOf(id)}`);
+      return {
+        account: accountName(s), item: it.name, itemId: it.id, to: ag.nameOf(id), id,
+        ...(it.nextOwnerMask !== undefined ? { nextOwner: permsText(it.nextOwnerMask >>> 0) } : {}),
+        note: `Sent as an offer: they accept or decline it.${copy ? " A copy stays in this inventory." : " It was no-copy, so it has left this inventory."}`,
+      };
     },
   },
   // ---- uploads -----------------------------------------------------------------

@@ -9,9 +9,9 @@
 // coming into range doesn't recompile every material.
 import * as THREE from "three/webgpu";
 import {
-  pass, mrt, output, normalView, metalness, roughness, vec2, vec3, vec4, float, color, sample, screenUV, time, mix, abs, step, cos, dot, normalize,
+  pass, mrt, output, normalView, metalness, roughness, vec2, vec3, vec4, float, color, sample, screenUV, mix, abs, step, cos, dot, normalize,
   packNormalToRGB, unpackRGBToNormal, blendColor, positionWorld, transformNormalToView, viewportSharedTexture, viewportLinearDepth, linearDepth,
-  cameraNear, cameraFar, cameraPosition, reflector, reference,
+  cameraNear, cameraFar, cameraPosition, reflector, reference, uniform,
 } from "three/tsl";
 import { ssr } from "three/addons/tsl/display/SSRNode.js";
 import { ao } from "three/addons/tsl/display/GTAONode.js";
@@ -37,8 +37,18 @@ export function lightParams(light) {
   };
 }
 
-/** A small sum of travelling waves: the water surface's normal at a world point. */
-function waveNormal() {
+const TAU = Math.PI * 2;
+
+/**
+ * A small sum of travelling waves: the water surface's normal at a world point.
+ * Each wave's phase is counted in cycles and kept within one: the part from
+ * time and from where the region lies on the grid (`origin()`: its global
+ * corner, so the waves run on across region borders and don't jump when the
+ * avatar crosses one) is worked out here in double precision, wrapped, and
+ * passed in. A GPU's cos() of the raw phase, which grows with time and
+ * distance, loses precision, and the waves stepped and jumped.
+ */
+function waveNormal(origin = () => null) {
   const p = positionWorld.xy;
   const waves = [
     [0.96, 0.28, 0.55, 0.05, 0.9],
@@ -48,7 +58,14 @@ function waveNormal() {
   ];
   let dx = float(0), dy = float(0);
   for (const [x, y, k, a, s] of waves) {
-    const c = cos(dot(p, vec2(x, y)).mul(k).add(time.mul(s))).mul(a * k);
+    const f = k / TAU; // cycles per metre
+    const phase = uniform(0).onRenderUpdate((frame) => {
+      const o = origin();
+      const there = o ? (o[0] * x + o[1] * y) * f : 0;
+      const t = (frame.time * s) / TAU;
+      return (there % 1) + (t % 1);
+    });
+    const c = cos(dot(p, vec2(x * f, y * f)).add(phase).fract().mul(TAU)).mul(a * k);
     dx = dx.add(c.mul(x));
     dy = dy.add(c.mul(y));
   }
@@ -186,7 +203,10 @@ export class Graphics {
   makeWater() {
     const o = this.opts;
     const deep = color(0x0b3550);
-    const n = waveNormal();
+    const n = waveNormal(() => {
+      const r = this.w.agent?.region;
+      return r ? [r.originX, r.originY] : null;
+    });
     // some metalness: screen space reflections take their strength from it (and the
     // mirror's reflection pass has no room for a per-material override)
     const mat = new THREE.MeshStandardNodeMaterial({ roughness: 0.1, metalness: 0.35 });
