@@ -128,13 +128,9 @@ Download the latest version:
 | System | Download |
 | --- | --- |
 | **Windows** (x64) | [Installer](https://github.com/jitteron/jitteron-multiviewer/releases/latest/download/Jitteron-Multiviewer-windows-x64-setup.exe) · [Portable .exe](https://github.com/jitteron/jitteron-multiviewer/releases/latest/download/Jitteron-Multiviewer-windows-x64-portable.exe) |
-| **macOS** (Apple Silicon and Intel) | [.dmg](https://github.com/jitteron/jitteron-multiviewer/releases/latest/download/Jitteron-Multiviewer-macos-universal.dmg) |
 | **Linux** (x64) | [.deb](https://github.com/jitteron/jitteron-multiviewer/releases/latest/download/Jitteron-Multiviewer-linux-amd64.deb) · [.rpm](https://github.com/jitteron/jitteron-multiviewer/releases/latest/download/Jitteron-Multiviewer-linux-x86_64.rpm) · [.AppImage](https://github.com/jitteron/jitteron-multiviewer/releases/latest/download/Jitteron-Multiviewer-linux-x86_64.AppImage) |
 
-Older versions and release notes are on the [Releases](https://github.com/jitteron/jitteron-multiviewer/releases) page. You can also build the app yourself ([Development → Desktop app](docs/development.md#desktop-app-tauri-2)).
-
-> [!WARNING]
-> The macOS app is ad-hoc signed but not notarized. The first time you open it, click **Done**, then go to **System Settings → Privacy & Security → Open Anyway**.
+Older versions and release notes are on the [Releases](https://github.com/jitteron/jitteron-multiviewer/releases) page. You can also build the app yourself ([Development → Desktop app](docs/development.md#desktop-app-tauri-2)); there is no download for macOS, so on a Mac you build it ([Development → macOS](docs/development.md#macos)).
 
 ### Browser, with Docker
 

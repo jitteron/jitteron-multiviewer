@@ -1,6 +1,5 @@
 # Builds every deployable of Jitteron Multiviewer:
 #   - Windows app   (NSIS installer + portable .exe)
-#   - macOS app     (universal .dmg: Apple Silicon + Intel, ad-hoc signed)
 #   - Linux app     (.deb, .rpm, .AppImage)
 #   - Docker image  (browser version + relay, linux/amd64 + linux/arm64) → ghcr.io
 #
@@ -62,21 +61,13 @@ jobs:
           - name: windows
             os: windows-latest
             args: --bundles nsis
-            rust_targets: ""
             files: |
               src-tauri/target/release/bundle/nsis/*.exe
               src-tauri/target/release/*-portable.exe
-          - name: macos
-            os: macos-latest
-            args: --target universal-apple-darwin --bundles dmg
-            rust_targets: aarch64-apple-darwin,x86_64-apple-darwin
-            files: |
-              src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
           - name: linux
             # oldest supported runner: the binaries then run on older glibc too
             os: ubuntu-22.04
             args: --bundles deb,rpm,appimage
-            rust_targets: ""
             files: |
               src-tauri/target/release/bundle/deb/*.deb
               src-tauri/target/release/bundle/rpm/*.rpm
@@ -99,8 +90,6 @@ jobs:
           cache: npm
 
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.rust_targets }}
 
       - uses: Swatinem/rust-cache@v2
         with:
@@ -184,7 +173,6 @@ jobs:
           ren() { f=$(find . -type f -name "$1" | head -n1); [ -n "$f" ] || { echo "::error::no $1"; exit 1; }; mv "$f" "$2"; }
           ren '*-setup.exe'    Jitteron-Multiviewer-windows-x64-setup.exe
           ren '*-portable.exe' Jitteron-Multiviewer-windows-x64-portable.exe
-          ren '*.dmg'          Jitteron-Multiviewer-macos-universal.dmg
           ren '*.deb'          Jitteron-Multiviewer-linux-amd64.deb
           ren '*.rpm'          Jitteron-Multiviewer-linux-x86_64.rpm
           ren '*.AppImage'     Jitteron-Multiviewer-linux-x86_64.AppImage
@@ -199,5 +187,3 @@ jobs:
           files: out/Jitteron-Multiviewer-*
           body: |
             **Docker:** `docker run -p 8081:8080 -v jitteron-multiviewer-cache:/data ghcr.io/${{ github.repository }}:${{ steps.v.outputs.version }}`
-
-            The macOS app is ad-hoc signed but not notarized: the first time, click **Done**, then **System Settings → Privacy & Security → Open Anyway**.

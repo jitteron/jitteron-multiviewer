@@ -225,11 +225,10 @@ The image runs as the `node` user, keeps its asset cache in `/data/cache`, and h
 | Deployable | Built on | Output |
 | --- | --- | --- |
 | Windows app | `windows-latest` | NSIS installer and a portable `.exe` |
-| macOS app | `macos-latest` | Universal `.dmg` (Apple Silicon and Intel), ad-hoc signed |
 | Linux app | `ubuntu-22.04` | `.deb`, `.rpm` and `.AppImage` |
 | Docker image | `ubuntu-latest` | `ghcr.io/<owner>/jitteron-multiviewer` for `linux/amd64` and `linux/arm64` |
 
-The tests run first; nothing is built if they fail.
+The tests run first; nothing is built if they fail. macOS is not built there: build it on a Mac (see [macOS](#macos)).
 
 - **Release:** bump the version in `package.json` and `src-tauri/tauri.conf.json`, then push a matching tag (`git tag v0.2.0 && git push origin v0.2.0`). The workflow checks the tag against both versions, pushes the image as `0.2.0`, `0.2` and `latest`, and publishes a GitHub release with the installers attached.
 - **Build without releasing:** **Actions → Deploy → Run workflow**. The installers are kept as workflow artifacts and the image is pushed tagged with the branch name and commit.
