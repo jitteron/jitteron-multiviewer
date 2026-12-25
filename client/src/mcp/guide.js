@@ -216,6 +216,8 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   objects, scripts…); \`object_content_remove\` deletes one for good.
 - \`object_script\` writes LSL source into a prim as a new script, or over an
   existing one with \`replace\`. Compile errors come back with line numbers.
+- \`object_notecard\` writes plain text into a new notecard in a prim (a copy
+  stays in the account's Notecards folder).
 - \`inventory_list\` shows an account's inventory folder by folder;
   \`inventory_rez\` puts an object from it in the world.
 

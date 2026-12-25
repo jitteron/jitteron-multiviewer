@@ -197,6 +197,10 @@ function fakeAgent(name = "Bot One", id = ME) {
       calls.push(["saveScript", it.id, text, mono]);
       return /oops/.test(text) ? { compiled: false, errors: ["(1, 2) : ERROR : Name not defined within scope"] } : { compiled: true };
     },
+    async saveNotecard(it, text) {
+      calls.push(["saveNotecard", it.id, text]);
+      return {};
+    },
   };
   const agent = {
     inventory,
@@ -680,6 +684,18 @@ test("prim contents: list, add an inventory item, write and rewrite a script, re
   assert.equal(save[1], BOX);
   assert.deepEqual(save[4], { running: false });
   assert.match((await call(ctx, "object_script", { object: BOX, replace: "Nope", source: "x" })).text, /holds no script "Nope"/);
+  // a notecard: made in the Notecards folder with its text, then put in
+  r = await call(ctx, "object_notecard", { object: BOX, name: "Credits", text: "Thanks", fullPerm: true });
+  assert.equal(r.isError, undefined, r.text);
+  const made = s.agent.calls.filter((c) => c[0] === "createItem").at(-1)[1];
+  assert.equal(made.folder, "folder-7");
+  assert.equal(made.type, 7);
+  assert.equal(made.nextOwnerMask, 0x8e000);
+  assert.deepEqual(s.agent.calls.find((c) => c[0] === "saveNotecard").slice(2), ["Thanks"]);
+  assert.equal(r.data.added.kind, "notecard");
+  assert.match((await call(ctx, "object_notecard", { object: BOX, name: "Empty", text: " " })).text, /notecard's text/);
+  r = await call(ctx, "object_content_remove", { object: BOX, item: "Credits" });
+  assert.equal(r.isError, undefined, r.text);
   r = await call(ctx, "object_content_remove", { object: BOX, item: "Readme" });
   assert.equal(r.isError, undefined, r.text);
   assert.equal(r.data.removed, "Readme");

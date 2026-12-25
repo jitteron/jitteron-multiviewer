@@ -1584,6 +1584,49 @@ export const TOOLS = [
       return { account: accountName(s), object: root.fullId, prim: o.localId, link, removed: it.name, ...(got.ok ? {} : { note: "Sent; the grid still lists it after 8 s." }) };
     },
   },
+  {
+    name: "object_notecard",
+    title: "Write a notecard into a prim",
+    description: "Write plain text into a new notecard called `name` and put it into a prim the account may modify: it is made first in the account's Notecards folder (a copy stays there), as the inventory's New notecard and the notecard editor do, then put into the prim. `fullPerm: true` lets its next owner modify, copy and transfer it (else copy and transfer). `link` picks the prim of a link set.",
+    inputSchema: obj({
+      account: S.account, object: S.object, link: S.link, name: { type: "string", maxLength: 63 },
+      text: { type: "string", description: "The notecard's text." }, description: { type: "string", maxLength: 127 }, fullPerm: { type: "boolean" },
+    }, ["object", "name", "text"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const text = String(a.text ?? "");
+      if (!text.trim()) fail("text is the notecard's text.");
+      if (new TextEncoder().encode(text).length > 65000) fail("A notecard holds at most about 64 KB of text.");
+      const name = clipText(String(a.name || "").trim(), 63) || fail("Give the notecard a name.");
+      const { ag, region, root, o, link, label } = await editablePrim(s, a, ctx);
+      if (!ctx.limit("contents", 30)) fail("At most 30 content changes a minute.");
+      const inv = ag.inventory;
+      if (!inv?.root) fail("This account's inventory is not loaded.");
+      const next = a.fullPerm ? PERM.MOVE | PERM.MODIFY | PERM.COPY | PERM.TRANSFER : PERM.MOVE | PERM.COPY | PERM.TRANSFER;
+      let it;
+      try {
+        it = await inv.createItem({ folder: inv.folderOfType(ASSET.NOTECARD), type: ASSET.NOTECARD, invType: 7, name, description: clipText(String(a.description || ""), 127), nextOwnerMask: next });
+      } catch (e) {
+        fail(`Making the notecard in the inventory failed: ${e.message}.`);
+      }
+      try {
+        await ag.transfers.saveNotecard(it, text);
+      } catch (e) {
+        inv.deleteItem(it.id);
+        fail(`Saving the notecard failed: ${e.message}.`);
+      }
+      const before = new Set((await contentsOf(ag, region, o)).map((x) => x.itemId));
+      ag.builder.addContent(region, o.localId, it, { running: false });
+      note(s, `put a notecard "${name}" into ${label}`);
+      const got = await contentsWhen(ag, region, o, (items) => items.some((x) => !before.has(x.itemId) && x.type === ASSET.NOTECARD));
+      const added = got.items.find((x) => !before.has(x.itemId) && x.type === ASSET.NOTECARD);
+      return {
+        account: accountName(s), object: root.fullId, prim: o.localId, link, notecard: name,
+        ...(added ? { added: contentView(added) } : { note: "Sent; the notecard did not show in the contents within 8 s." }),
+        inventoryCopy: it.id,
+      };
+    },
+  },
   // ---- permissions and giving ---------------------------------------------------
   {
     name: "object_permissions",

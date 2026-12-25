@@ -38,6 +38,7 @@ test("keymap: mouselook strafes on A / D, sitting moves the camera", () => {
 test("keymap: the tables are complete", () => {
   assert.equal(BINDINGS.third_person.size, 52);
   assert.equal(BINDINGS.first_person.size, 18);
-  assert.equal(BINDINGS.sitting.size, 59, "E SHIFT appears twice; the first wins");
+  assert.equal(BINDINGS.sitting.size, 60, "E SHIFT appears twice; the first wins");
+  assert.equal(commandFor("sitting", ...k("Space")), "brake_sitting", "Space brakes a vehicle");
   assert.equal(commandFor("sitting", "E", "SHIFT"), "spin_over_sitting");
 });

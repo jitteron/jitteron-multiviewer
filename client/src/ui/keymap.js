@@ -1,5 +1,6 @@
 // Firestorm's default key bindings (indra/newview/app_settings/key_bindings.xml),
-// per mode, as "KEY MASK command". Gamepad, flycam and appearance-editing
+// per mode, as "KEY MASK command", plus SPACE while sitting (brake_sitting: a
+// vehicle's brake, see main.js). Gamepad, flycam and appearance-editing
 // entries are left out; the mouse entries (MMB voice, LMB script trigger) are
 // handled by the pointer code in main.js.
 
@@ -136,7 +137,8 @@ const TABLES = {
     Q SHIFT roll_left
     E SHIFT roll_right
     Q CTL_SHIFT roll_reset
-    E CTL_SHIFT roll_reset`,
+    E CTL_SHIFT roll_reset
+    SPACE NONE brake_sitting`,
 };
 
 /**

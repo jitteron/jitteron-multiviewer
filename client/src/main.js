@@ -2683,6 +2683,8 @@ function applyMovement(dt) {
       case "move_backward_sitting": sitOr(CONTROL.AT_NEG, () => zoom(-1)); break;
       case "spin_over_sitting": sitOr(CONTROL.UP_POS, () => pitch(1)); break;
       case "spin_under_sitting": sitOr(CONTROL.UP_NEG, () => pitch(-1)); break;
+      // Space in a vehicle: up and down at once, which a script can tell from E or C alone (a brake)
+      case "brake_sitting": if (grabbed(CONTROL.UP_POS) && grabbed(CONTROL.UP_NEG)) control(CONTROL.UP_POS | CONTROL.UP_NEG); break;
       default: break;
     }
   }
