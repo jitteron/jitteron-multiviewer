@@ -378,7 +378,7 @@ function renderSession() {
   $("welcome").hidden = !!s || blankPage;
   $("session").hidden = !s;
   $("homepage").hidden = !!s || !blankPage;
-  if (!s) return;
+  if (!s) return renderDialogs();
   renderTop();
   renderCenter();
   renderSideTabs();
@@ -883,15 +883,44 @@ function renderFriends() {
   }, s.online ? "No friends yet" : "Offline");
 }
 
+/**
+ * What waits for a choice on the account on screen (script dialogs, permission
+ * requests, offers), as cards over the view: there whichever side tab is open,
+ * until answered. The newest is on top; all of them are under Notices too.
+ */
+const DIALOGS_SHOWN = 4;
+function renderDialogs() {
+  const s = focused();
+  const host = $("dialogs");
+  const all = s ? s.notices.filter((n) => n.actions.length > 1 || n.input) : [];
+  const want = all.slice(-DIALOGS_SHOWN);
+  const have = new Map([...host.querySelectorAll("[data-notice]")].map((el) => [el.dataset.notice, el]));
+  for (const [id, el] of have) if (!want.some((n) => n.id === id)) el.remove();
+  // a new notice is the newest: it goes on top, and the cards already there stay as they are (with what was typed)
+  for (const n of want) {
+    if (have.has(n.id)) continue;
+    const card = noticeCard(s, n);
+    card.classList.add("dialog-card");
+    card.dataset.notice = n.id;
+    host.prepend(card);
+  }
+  let more = host.querySelector(".dialogs-more");
+  if (all.length > want.length) {
+    more ??= Object.assign(document.createElement("button"), { className: "dialogs-more", type: "button", onclick: () => showSide("notices") });
+    more.textContent = `${all.length - want.length} more under Notices`;
+    host.append(more);
+  } else more?.remove();
+  host.hidden = !all.length;
+}
+
 function renderNotices() {
+  renderDialogs();
   const s = focused();
   if (!s) return;
   for (const badge of [$("notice-badge"), $("notice-badge-cat")]) {
     badge.hidden = !s.notices.length;
     badge.textContent = s.notices.length;
   }
-  // a toast whose notice was answered elsewhere (the Notices tab, an AI agent) goes with it
-  for (const t of $("toasts").querySelectorAll("[data-notice]")) if (!s.notices.some((n) => n.id === t.dataset.notice)) t.remove();
   if (settings.sideTab !== "notices") return;
   const host = $("notices-list");
   host.replaceChildren();
@@ -1235,18 +1264,17 @@ function toast(title, text, actions = [{ label: "OK" }], timeout = 12000, from =
 /** A new notice: answer it right in the toast when its account is on screen, else offer to go there. */
 function noticeToast(s, n) {
   if (s.id === focusedId) {
-    if (settings.sideTab === "notices") return; // already in view
+    // something to choose (a dialog, a question, an offer) is a card over the view (renderDialogs);
+    // a plain message is a toast that leaves by itself and waits under Notices
+    if (n.actions.length > 1 || n.input || settings.sideTab === "notices") return;
     const el = document.createElement("div");
     el.className = "toast";
-    el.dataset.notice = n.id;
     const card = noticeCard(s, n, () => el.remove());
     card.className = "";
     el.append(card);
     $("toasts").append(el);
     while ($("toasts").childElementCount > 5) $("toasts").firstElementChild.remove();
-    // something to choose (a dialog, a question, an offer) stays until it is answered;
-    // a plain message leaves by itself and waits under Notices
-    if (n.actions.length < 2 && !n.input) setTimeout(() => el.remove(), 30000);
+    setTimeout(() => el.remove(), 30000);
     return;
   }
   toast(n.title, n.text, [

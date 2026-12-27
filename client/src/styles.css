@@ -325,6 +325,12 @@ dialog::backdrop { background: rgba(2, 6, 23, 0.6); }
 #toasts { position: fixed; right: 12px; bottom: 12px; z-index: 40; display: grid; gap: 8px; width: min(340px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; }
 .toast input { margin-bottom: 8px; width: 100%; box-sizing: border-box; }
 .toast { background: var(--panel-solid); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+/* dialogs waiting for a choice: over the view, top right, until answered */
+#dialogs { position: absolute; top: 56px; right: 12px; z-index: 12; display: grid; gap: 8px; width: min(340px, calc(100% - 24px)); max-height: calc(100% - 56px - var(--dock-h) - 16px); overflow-y: auto; }
+.dialog-card { background: var(--panel-solid); border-color: var(--accent); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
+.dialog-card p { max-height: 40vh; overflow-y: auto; }
+.dialog-card input { width: 100%; box-sizing: border-box; }
+.dialogs-more { justify-self: end; font-size: 12px; }
 .toast .from { color: var(--accent); font-size: 11.5px; font-weight: 600; }
 
 /* narrow windows keep the People / Friends column: narrower, then under the view */
