@@ -322,7 +322,8 @@ dialog::backdrop { background: rgba(2, 6, 23, 0.6); }
 .ctxmenu button:hover { background: rgba(148, 163, 184, 0.18); }
 .ctxmenu hr.sep { border: 0; border-top: 1px solid var(--border); margin: 3px 6px; }
 .ctxmenu hr.sep:first-of-type:last-child, .ctxmenu hr.sep + hr.sep { display: none; }
-#toasts { position: fixed; right: 12px; bottom: 12px; z-index: 40; display: grid; gap: 8px; width: min(340px, calc(100vw - 24px)); }
+#toasts { position: fixed; right: 12px; bottom: 12px; z-index: 40; display: grid; gap: 8px; width: min(340px, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow-y: auto; }
+.toast input { margin-bottom: 8px; width: 100%; box-sizing: border-box; }
 .toast { background: var(--panel-solid); border: 1px solid var(--border); border-radius: var(--radius); padding: 10px 12px; box-shadow: 0 10px 30px rgba(0, 0, 0, 0.45); }
 .toast .from { color: var(--accent); font-size: 11.5px; font-weight: 600; }
 

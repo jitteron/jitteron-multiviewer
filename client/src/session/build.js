@@ -288,11 +288,16 @@ export class Builder {
     }, true);
   }
 
-  /** Save new source into a script inside a prim (UpdateScriptTask): resolves to { compiled, errors }. */
-  async saveTaskScript(region, objectId, itemId, text, { running = true, mono = true } = {}) {
+  /**
+   * Save new source into a script inside a prim (UpdateScriptTask): resolves to
+   * { compiled, errors }. `experience`: the experience it is compiled for (an id;
+   * null for none). The grid takes a save without one as "no experience", so a
+   * caller that rewrites a script passes the one it had (Experiences.ofScript).
+   */
+  async saveTaskScript(region, objectId, itemId, text, { running = true, mono = true, experience } = {}) {
     const cap = (region || this.agent.region)?.caps?.UpdateScriptTask;
     if (!cap) throw new Error("The region offers no UpdateScriptTask capability");
-    const step1 = await this.agent.caps.llsd(cap, { item_id: LLSD.uuid(itemId), task_id: LLSD.uuid(objectId), is_script_running: running ? 1 : 0, target: mono ? "mono" : "lsl2" });
+    const step1 = await this.agent.caps.llsd(cap, { item_id: LLSD.uuid(itemId), task_id: LLSD.uuid(objectId), is_script_running: running ? 1 : 0, target: mono ? "mono" : "lsl2", ...(experience !== undefined ? { experience: LLSD.uuid(experience || NULL_UUID) } : {}) });
     if (!step1?.uploader) throw new Error(step1?.message || "The grid refused the script save");
     const r = await this.agent.caps.request(step1.uploader, { body: new TextEncoder().encode(text), contentType: "application/octet-stream" });
     const res = parseAny(r.bytes);

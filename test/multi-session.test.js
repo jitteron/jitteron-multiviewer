@@ -137,6 +137,23 @@ test("script dialogs become notices whose buttons answer the script", () => {
   assert.equal(a.calls.filter((c) => c[0] === "replyDialog").pop()[3], "hello");
 });
 
+test("other dialogs become notices too: places, object alerts and URLs sent as IMs", async () => {
+  const { s, a } = online();
+  a.teleportTo = (...args) => (a.calls.push(["teleportTo", ...args]), Promise.resolve());
+  a.emit("script-teleport", { objectName: "Sign", regionName: "Ahern", position: [10.4, 20, 30], lookAt: [0, 0, 0] });
+  assert.equal(s.notices[0].kind, "map");
+  s.answerNotice(s.notices[0].id, 0);
+  assert.deepEqual(a.calls.find((c) => c[0] === "teleportTo"), ["teleportTo", "Ahern", 10, 20, 30]);
+  a.emit("im", { dialog: IM.FROM_TASK_AS_ALERT, fromId: "o", fromName: "Vendor", text: "Sold out" });
+  assert.equal(s.notices[0].text, "Sold out");
+  s.answerNotice(s.notices[0].id, 0);
+  a.emit("im", { dialog: IM.GOTO_URL, fromId: "o", fromName: "Linden Lab", text: "Read this", bucket: new TextEncoder().encode("https://example.com/x\0") });
+  assert.equal(s.notices[0].actions[0].url, "https://example.com/x");
+  s.answerNotice(s.notices[0].id, 1);
+  a.emit("im", { dialog: IM.GOTO_URL, fromId: "o", fromName: "X", text: "Run", bucket: new TextEncoder().encode("javascript:alert(1)\0") });
+  assert.deepEqual(s.notices[0].actions.map((x) => x.label), ["OK"]);
+});
+
 test("inventory offers are kept automatically when the account says so", () => {
   const { s, a } = online({ acceptInventory: true });
   a.emit("inventory-offer", { dialog: IM.INVENTORY_OFFERED, fromName: "Jane", text: "Hat" });

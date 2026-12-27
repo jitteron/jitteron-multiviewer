@@ -173,10 +173,24 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 
 ## Notices
 
-- \`notices\` lists what waits for an answer: script dialogs, teleport
-  offers, friendship and inventory offers, alerts.
+- \`notices\` lists what waits for an answer, each with its \`kind\`:
+  script dialogs (dialog, textbox), permission requests (permission,
+  experience), teleport offers and requests, friendship, group and
+  inventory offers, URLs, places a script points at (map), alerts.
+  A script's notice names its object under \`from\`. \`wait\` waits for
+  one to arrive when none is there.
 - \`notice_answer\` presses one of a notice's buttons. A script dialog's
   buttons are sent to the object as the avatar's choice.
+- Walking a menu: \`object_touch\` returns the dialog the touch brought
+  (\`notices\`); \`notice_answer\` returns the dialog that follows a
+  button (\`next\`). Press, read \`next\`, press again. A menu left
+  open is closed with its Ignore button.
+- A permission request (llRequestPermissions) lists what the script asks
+  for; Allow grants it, Deny refuses. Allowing a script to take L$ is for
+  the user: that button is listed under \`userOnly\` and refused here.
+- An experience request has Allow, Not now and Block experience; allowing
+  lets every script of that experience act on the avatar without asking.
+  Allow it only when the user asked for that experience.
 
 ## Moving and doing
 
@@ -221,11 +235,42 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - \`inventory_list\` shows an account's inventory folder by folder;
   \`inventory_rez\` puts an object from it in the world.
 
+## Experiences
+
+- An experience is a set of permissions a resident grants once: its scripts
+  may then animate, attach to, teleport or take the controls of their avatar
+  without asking each time, and keep data in the experience's key-value store.
+- \`experience_list\` shows an account's: \`owned\`, \`admin\` (it may edit
+  the profile), \`contributor\` (it may compile scripts for it), and the ones
+  its avatar \`allowed\` and \`blocked\`; with \`group\`, a group's.
+  \`experience_search\` finds others by name; \`experience_get\` gives one in
+  full. Tools take an experience as its id or its exact name.
+- \`experience_update\` edits a profile the account administers: name,
+  description, maturity, location (an SLURL or "here"), marketplace link,
+  logo, group, \`enabled\` and \`private\`. Only what you give changes.
+  \`enabled: false\` stops the experience everywhere.
+- \`experience_permission\` is the avatar's own choice: allow, block or
+  forget. Allowing lets that experience's scripts act on the avatar from then
+  on: allow only what the user named.
+- A script works for an experience when it is compiled for it:
+  \`object_script\` with \`experience\` (one the account contributes to), in
+  an object owned by a contributor. \`object_contents\` shows each script's
+  experience; rewriting a script keeps it, \`experience: "none"\` takes it off.
+- An experience that is not grid-wide runs only on land that allows it.
+  \`experience_region\` shows the region's (estate's) allowed, blocked and
+  trusted lists, and changes them for an estate owner or manager. A parcel's
+  own list (About Land) is not reachable here.
+- \`experience_create\` makes a new experience when the grid offers the
+  account one (\`canAcquire\` in \`experience_list\`; Second Life gives one
+  to Premium members) and sets its name and profile. It cannot be deleted or
+  given back afterwards: make one only when the user asked for it.
+
 ## Not included
 
 - Editing prim shapes (cuts, hollow, twist).
 - Uploading other assets: textures, meshes, animations and sounds only.
-- Giving items or L$, buying, and anything with the account's password.
+- Giving L$, buying, and anything with the account's password.
+- A parcel's own experience lists (About Land).
 `;
 
 /** One section of the guide by a word of its title, or the list of sections. */

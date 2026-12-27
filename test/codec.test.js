@@ -51,6 +51,26 @@ test("teleport offers go to the simulator as StartLure (not a lure IM)", async (
   assert.equal(d.blocks.Info[0].Message[254], 0);
 });
 
+test("a script's question is decoded and answered with ScriptAnswerYes on the region it came from", async () => {
+  const { Agent } = await import("../client/src/session/agent.js");
+  const id = "11111111-2222-3333-4444-555555555555";
+  const asked = codec.decodePacket(codec.buildPacket("ScriptQuestion", { Data: { TaskID: id, ItemID: id, ObjectName: "Ball", ObjectOwner: "Jane Doe", Questions: 0x10 }, Experience: { ExperienceID: id } }, 1));
+  const sent = [];
+  const events = [];
+  const region = { handle: 5n, circuit: { send: (name, blocks, reliable) => sent.push({ name, blocks, reliable }) } };
+  const me = { agentId: id, sessionId: "00000000-0000-0000-0000-000000000001", region: { circuit: { send: () => assert.fail("sent to the wrong region") } }, regions: new Map([["5", region]]), emit: (...e) => events.push(e), askedFrom: Agent.prototype.askedFrom };
+  Agent.prototype.handleMessage.call(me, region, asked);
+  const [ev, q] = events[0];
+  assert.equal(ev, "script-question");
+  assert.equal(q.objectName, "Ball");
+  assert.equal(q.experienceId, id);
+  Agent.prototype.answerScriptQuestion.call(me, q, q.questions);
+  assert.equal(sent[0].name, "ScriptAnswerYes");
+  const d = codec.decodePacket(codec.buildPacket("ScriptAnswerYes", sent[0].blocks, 2, { reliable: true }));
+  assert.equal(d.blocks.Data[0].TaskID, id);
+  assert.equal(d.blocks.Data[0].Questions, 0x10);
+});
+
 test("variable blocks and quaternions", () => {
   const pkt = codec.buildPacket("AgentUpdate", { AgentData: { BodyRotation: [0, 0, Math.SQRT1_2, Math.SQRT1_2], CameraCenter: [1, 2, 3], ControlFlags: 0x2001 } }, 1);
   const d = codec.decodePacket(pkt);

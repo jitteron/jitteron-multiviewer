@@ -20,6 +20,7 @@ import { Directory } from "./directory.js";
 import { Groups, toPowers, splitNotice, parseNoticeBucket } from "./groups.js";
 import { Transfers } from "./transfer.js";
 import { Builder, parseObjectProperties } from "./build.js";
+import { Experiences } from "./experiences.js";
 import { Rlv, RLV_POINTS } from "./rlv.js";
 import { VIEWER_CHANNEL, VIEWER_VERSION } from "../net/platform.js";
 import { LLSD } from "../net/llsd.js";
@@ -61,7 +62,7 @@ export const IM = {
   GROUP_INVITE: 3,
   SESSION_GROUP_START: 15,
   GROUP_NOTICE: 32,
-  GROUP_NOTICE_REQUESTED: 33,
+  GROUP_NOTICE_REQUESTED: 37,
   GROUP_INVITATION_ACCEPT: 35,
   GROUP_INVITATION_DECLINE: 36,
   INVENTORY_OFFERED: 4,
@@ -77,8 +78,12 @@ export const IM = {
   LURE_USER: 22,
   LURE_ACCEPTED: 23,
   LURE_DECLINED: 24,
+  GODLIKE_LURE_USER: 25,
   REQUEST_TELEPORT: 26,
+  GOTO_URL: 28,
+  FROM_TASK_AS_ALERT: 31,
   FRIENDSHIP_OFFERED: 38,
+  FRIENDSHIP_ACCEPTED: 39,
   TYPING_START: 41,
   TYPING_STOP: 42,
 };
@@ -273,6 +278,7 @@ export class Agent extends Emitter {
     this.groupMgr = new Groups(this);
     this.transfers = new Transfers(this);
     this.builder = new Builder(this);
+    this.experiences = new Experiences(this);
     this.rlv = this.rlvEnabled ? new Rlv(this) : null;
 
     this.emit("status", "Loading protocol template…");
@@ -740,7 +746,9 @@ export class Agent extends Emitter {
       case "ScriptDialog": {
         const d = b.Data[0];
         this.emit("script-dialog", {
+          region,
           objectId: d.ObjectID,
+          ownerId: b.OwnerData?.[0]?.OwnerID || null,
           objectName: bytesToString(d.ObjectName),
           owner: `${bytesToString(d.FirstName)} ${bytesToString(d.LastName)}`.trim(),
           message: bytesToString(d.Message),
@@ -751,7 +759,28 @@ export class Agent extends Emitter {
       }
       case "LoadURL": {
         const d = b.Data[0];
-        this.emit("load-url", { objectName: bytesToString(d.ObjectName), message: bytesToString(d.Message), url: bytesToString(d.URL) });
+        this.emit("load-url", { objectId: d.ObjectID, objectName: bytesToString(d.ObjectName), message: bytesToString(d.Message), url: bytesToString(d.URL) });
+        break;
+      }
+      // llRequestPermissions / llRequestExperiencePermissions: the script waits for ScriptAnswerYes
+      case "ScriptQuestion": {
+        const d = b.Data[0];
+        const xp = b.Experience?.[0]?.ExperienceID;
+        this.emit("script-question", {
+          region,
+          taskId: d.TaskID,
+          itemId: d.ItemID,
+          objectName: bytesToString(d.ObjectName),
+          owner: bytesToString(d.ObjectOwner),
+          questions: d.Questions,
+          experienceId: xp && xp !== NULL_UUID ? xp : null,
+        });
+        break;
+      }
+      // llMapDestination: a place a script points at
+      case "ScriptTeleportRequest": {
+        const d = b.Data[0];
+        this.emit("script-teleport", { objectName: bytesToString(d.ObjectName), regionName: bytesToString(d.SimName), position: d.SimPosition, lookAt: d.LookAt });
         break;
       }
       case "MoneyBalanceReply": {
@@ -1173,6 +1202,7 @@ export class Agent extends Emitter {
         this.emit("im-typing", im.fromId, im.dialog === IM.TYPING_START);
         return;
       case IM.LURE_USER:
+      case IM.GODLIKE_LURE_USER:
       case IM.REQUEST_TELEPORT:
         this.emit("lure", im);
         return;
@@ -1647,10 +1677,23 @@ export class Agent extends Emitter {
     region.circuit.send("RequestObjectPropertiesFamily", { AgentData: { AgentID: this.agentId, SessionID: this.sessionId }, ObjectData: { RequestFlags: 0, ObjectID: obj.fullId } }, true);
   }
 
+  /** The region a script's question came from, while we are still connected to it. */
+  askedFrom(region) {
+    return region?.circuit && !region.circuit.closed && this.regions.get(String(region.handle)) === region ? region : this.region;
+  }
+
   replyDialog(d, index, label) {
-    this.region.circuit.send("ScriptDialogReply", {
+    this.askedFrom(d.region).circuit.send("ScriptDialogReply", {
       AgentData: { AgentID: this.agentId, SessionID: this.sessionId },
       Data: { ObjectID: d.objectId, ChatChannel: d.channel, ButtonIndex: index, ButtonLabel: stringToBytes(label) },
+    }, true);
+  }
+
+  /** Answer a ScriptQuestion: the permissions granted (the bits asked for, or 0 to refuse). */
+  answerScriptQuestion(q, questions) {
+    this.askedFrom(q.region).circuit.send("ScriptAnswerYes", {
+      AgentData: { AgentID: this.agentId, SessionID: this.sessionId },
+      Data: { TaskID: q.taskId, ItemID: q.itemId, Questions: questions | 0 },
     }, true);
   }
 

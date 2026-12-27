@@ -54,6 +54,20 @@ export const SEED_CAPS = [
   "UpdateNotecardAgentInventory",
   "UpdateScriptAgent",
   "UpdateScriptTask",
+  // experiences (session/experiences.js)
+  "GetExperienceInfo",
+  "FindExperienceByName",
+  "GetExperiences",
+  "AgentExperiences",
+  "GetAdminExperiences",
+  "GetCreatorExperiences",
+  "GroupExperiences",
+  "ExperiencePreferences",
+  "IsExperienceAdmin",
+  "IsExperienceContributor",
+  "UpdateExperience",
+  "RegionExperiences",
+  "GetMetadata",
 ];
 
 const SOCKET_MAX_BODY = 1024 * 1024; // bigger uploads go over plain HTTP

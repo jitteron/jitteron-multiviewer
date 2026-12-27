@@ -762,7 +762,9 @@ test("notices are listed and answered by button label", async () => {
   const list = await call(ctx, "notices");
   const n = list.data.notices[0];
   assert.deepEqual(n.buttons, ["Open", "Lock", "Ignore"]);
-  const r = await call(ctx, "notice_answer", { notice: n.id, button: "lock" });
+  assert.equal(n.kind, "dialog");
+  assert.equal(n.from.object, BOX);
+  const r = await call(ctx, "notice_answer", { notice: n.id, button: "lock", wait: 0 });
   assert.equal(r.data.pressed, "Lock");
   assert.deepEqual(s.agent.calls.find((c) => c[0] === "replyDialog").slice(2), [1, "Lock"]);
   assert.equal(s.notices.length, 0);
@@ -1302,4 +1304,410 @@ test("inventory_give offers an item to an avatar by id, known name or people sea
   assert.match((await call(ctx, "inventory_give", { item: BOAT, to: ME })).text, /this account itself/);
   ag.inventory.items.get(BOAT).ownerMask = 0x7fffffff & ~0x2000;
   assert.match((await call(ctx, "inventory_give", { item: BOAT, to: OTHER })).text, /no-transfer/);
+});
+
+// ---------------------------------------------------------------------------
+// experiences
+// ---------------------------------------------------------------------------
+const { Experiences, parseMetadata, formatMetadata } = await import("../client/src/session/experiences.js");
+const XP_QUEST = "e0000000-0000-0000-0000-000000000001";
+const XP_OTHER = "e0000000-0000-0000-0000-000000000002";
+const XP_TWIN = "e0000000-0000-0000-0000-000000000003";
+const GROUP = "90000000-0000-0000-0000-000000000009";
+const XP_NEW = "e0000000-0000-0000-0000-00000000000a";
+
+/** A grid's experience capabilities in memory, behind agent.caps.request; `agent.experiences` is the real client. */
+function experienceGrid(agent, { admin = true, estateManager = true, offer = false } = {}) {
+  const plain = (v) => (Array.isArray(v) ? v.map(plain) : v && typeof v === "object" ? (v.__llsd ? v.v : Object.fromEntries(Object.entries(v).map(([k, x]) => [k, plain(x)]))) : v);
+  const grid = {
+    requests: [],
+    experiences: new Map([
+      [XP_QUEST, { public_id: XP_QUEST, agent_id: ME, group_id: "00000000-0000-0000-0000-000000000000", name: "Quest", description: "A treasure hunt", properties: 0, maturity: 13, slurl: "", extended_metadata: formatMetadata({ marketplace: "https://marketplace.secondlife.com/stores/1", logo: TEX }), quota: 128 }],
+      [XP_OTHER, { public_id: XP_OTHER, agent_id: OTHER, group_id: "00000000-0000-0000-0000-000000000000", name: "Dance Floor", description: "Dancing", properties: 16, maturity: 21, slurl: "", extended_metadata: "" }],
+      [XP_TWIN, { public_id: XP_TWIN, agent_id: OTHER, group_id: "00000000-0000-0000-0000-000000000000", name: "Dance Floor", description: "Another one", properties: 0, maturity: 13, slurl: "", extended_metadata: "" }],
+    ]),
+    choices: new Map([[XP_OTHER, "Allow"]]),
+    region: { allowed: [XP_QUEST], blocked: [], trusted: [] },
+    scripts: new Map(), // item id -> experience id
+    owned: [XP_QUEST],
+    offer, // the grid offers the account one more
+  };
+  const caps = {};
+  for (const n of ["GetExperienceInfo", "FindExperienceByName", "GetExperiences", "AgentExperiences", "GetAdminExperiences", "GetCreatorExperiences", "GroupExperiences", "ExperiencePreferences", "IsExperienceAdmin", "IsExperienceContributor", "UpdateExperience", "RegionExperiences", "GetMetadata"]) caps[n] = `https://sim.example/cap/${n}`;
+  agent.region.caps = caps;
+  agent.groups = [{ id: GROUP, name: "Quest Makers" }];
+  const answer = (status, data) => ({ status, ok: status >= 200 && status < 300, bytes: new TextEncoder().encode(toXML(data)), contentType: "application/llsd+xml" });
+  agent.caps = {
+    async request(url, { method = "POST", body } = {}) {
+      const u = new URL(url);
+      const cap = u.pathname.split("/")[2];
+      const data = plain(body);
+      grid.requests.push({ cap, method, url, body: data });
+      switch (cap) {
+        case "GetExperienceInfo": {
+          assert.ok(u.pathname.endsWith("/id/"), url);
+          const ids = u.searchParams.getAll("public_id");
+          return answer(200, { experience_keys: ids.filter((id) => grid.experiences.has(id)).map((id) => grid.experiences.get(id)), error_ids: ids.filter((id) => !grid.experiences.has(id)) });
+        }
+        case "FindExperienceByName": {
+          const q = u.searchParams.get("query").toLowerCase();
+          return answer(200, { experience_keys: [...grid.experiences.values()].filter((x) => x.name.toLowerCase().includes(q)) });
+        }
+        case "GetExperiences":
+          return answer(200, { experiences: [...grid.choices].filter(([, p]) => p === "Allow").map(([id]) => id), blocked: [...grid.choices].filter(([, p]) => p === "Block").map(([id]) => id) });
+        case "AgentExperiences":
+          if (method === "POST") {
+            if (!grid.offer) return answer(403, { message: "No experience to acquire" });
+            assert.equal(data, null, "acquired without a body");
+            grid.offer = false;
+            grid.experiences.set(XP_NEW, { public_id: XP_NEW, agent_id: ME, group_id: "00000000-0000-0000-0000-000000000000", name: "New Experience", description: "", properties: 0, maturity: 13, slurl: "", extended_metadata: "" });
+            grid.owned.push(XP_NEW);
+          }
+          return answer(200, { experience_ids: grid.owned, ...(grid.offer ? { purchase: {} } : {}) });
+        case "GetAdminExperiences":
+        case "GetCreatorExperiences":
+          return answer(200, { experience_ids: grid.owned });
+        case "GroupExperiences":
+          return answer(200, { experience_ids: u.search === `?${GROUP}` ? [XP_QUEST] : [] });
+        case "IsExperienceAdmin":
+        case "IsExperienceContributor":
+          return answer(200, { status: admin && grid.owned.includes(u.searchParams.get("experience_id")) });
+        case "ExperiencePreferences": {
+          if (method === "PUT") {
+            for (const [id, v] of Object.entries(data)) grid.choices.set(id, v.permission);
+            return answer(200, data);
+          }
+          const id = u.search.slice(1);
+          if (method === "DELETE") return grid.choices.delete(id), answer(200, {});
+          return answer(200, grid.choices.has(id) ? { [id]: { permission: grid.choices.get(id) } } : {});
+        }
+        case "UpdateExperience": {
+          const cur = grid.experiences.get(data.public_id);
+          const removed = {};
+          if (/forbidden/i.test(data.name)) {
+            removed.name = { error_tag: "RestrictedTerm", extra_info: "forbidden" };
+            data.name = cur.name;
+          }
+          const next = { ...cur, ...data };
+          grid.experiences.set(next.public_id, next);
+          return answer(200, { experience_keys: [next], removed });
+        }
+        case "RegionExperiences":
+          if (method === "GET") return answer(200, grid.region);
+          if (!estateManager) return answer(403, { message: "Not an estate manager" });
+          grid.region = data;
+          return answer(200, grid.region);
+        case "GetMetadata":
+          return answer(200, grid.scripts.has(data["item-id"]) ? { experience: grid.scripts.get(data["item-id"]) } : {});
+      }
+      return answer(404, {});
+    },
+  };
+  agent.experiences = new Experiences(agent);
+  // a script saved with an experience is compiled for it
+  const save = agent.builder.saveTaskScript;
+  agent.builder.saveTaskScript = async (r, objectId, itemId, text, opts) => {
+    if (opts.experience !== undefined) opts.experience ? grid.scripts.set(itemId, opts.experience) : grid.scripts.delete(itemId);
+    else grid.scripts.delete(itemId); // as the grid does: no experience named, none kept
+    return save(r, objectId, itemId, text, opts);
+  };
+  return grid;
+}
+
+test("an experience's marketplace link and logo travel as LLSD in a string", () => {
+  const text = formatMetadata({ marketplace: "https://example.com/?a=1&b=2", logo: TEX });
+  assert.ok(text.startsWith("<llsd><map>"), text);
+  assert.match(text, new RegExp(`<key>logo</key><uuid>${TEX}</uuid>`));
+  assert.deepEqual(parseMetadata(text), { marketplace: "https://example.com/?a=1&b=2", logo: TEX });
+  assert.deepEqual(parseMetadata("not llsd"), {});
+});
+
+test("experience_list, experience_search and experience_get tell what an account has to do with experiences", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  // a region without experiences says so
+  assert.match((await call(ctx, "experience_list")).text, /offers no experiences/);
+  const grid = experienceGrid(s.agent);
+  let r = await call(ctx, "experience_list");
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(r.data.owned.map((x) => x.name), ["Quest"]);
+  assert.equal(r.data.owned[0].owner, "Bot One");
+  assert.deepEqual(r.data.contributor.map((x) => x.id), [XP_QUEST]);
+  assert.deepEqual(r.data.allowed.map((x) => [x.name, x.owner, x.maturity, x.gridWide]), [["Dance Floor", "Jane Resident", "moderate", true]]);
+  assert.deepEqual(r.data.blocked, []);
+  // every experience was asked about in one request
+  assert.equal(grid.requests.filter((q) => q.cap === "GetExperienceInfo").length, 1);
+  r = await call(ctx, "experience_list", { group: "quest makers" });
+  assert.equal(r.data.groupId, GROUP);
+  assert.deepEqual(r.data.experiences.map((x) => x.name), ["Quest"]);
+  assert.match((await call(ctx, "experience_list", { group: "Nobody" })).text, /no group called "Nobody".*Quest Makers/);
+  r = await call(ctx, "experience_search", { query: "dance" });
+  assert.deepEqual(r.data.results.map((x) => x.id), [XP_OTHER, XP_TWIN]);
+  assert.equal(r.data.results[0].description, "Dancing");
+  assert.equal(r.data.more, false);
+  // one in full, by name; a name two experiences share needs an id
+  r = await call(ctx, "experience_get", { experience: "quest" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.id, XP_QUEST);
+  assert.equal(r.data.marketplace, "https://marketplace.secondlife.com/stores/1");
+  assert.equal(r.data.logo, TEX);
+  assert.equal(r.data.enabled, true);
+  assert.deepEqual(r.data.yours, { permission: "none", admin: true, contributor: true });
+  // a name goes to one of the account's own (here: one it allowed) before the grid's search
+  assert.equal((await call(ctx, "experience_get", { experience: "Dance Floor" })).data.id, XP_OTHER);
+  grid.choices.delete(XP_OTHER);
+  assert.match((await call(ctx, "experience_get", { experience: "Dance Floor" })).text, /2 experiences are called "Dance Floor": use an id/);
+  assert.match((await call(ctx, "experience_get", { experience: "Danc" })).text, /No experience is called exactly "Danc" \(the search found "Dance Floor"/);
+  grid.choices.set(XP_OTHER, "Allow");
+  r = await call(ctx, "experience_get", { experience: XP_OTHER.toUpperCase() });
+  assert.deepEqual(r.data.yours, { permission: "allow", admin: false, contributor: false });
+  assert.match((await call(ctx, "experience_get", { experience: "e0000000-0000-0000-0000-00000000dead" })).text, /knows no experience/);
+  for (const n of ["experience_list", "experience_search", "experience_get"]) assert.equal((await import("../client/src/mcp/tools.js")).TOOL_BY_NAME.get(n).readOnly, true);
+});
+
+test("experience_update changes only what is given and reports what the grid refused", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const grid = experienceGrid(s.agent);
+  let r = await call(ctx, "experience_update", { experience: XP_QUEST, description: "A longer hunt", maturity: "moderate", location: "here", private: true, group: "Quest Makers" });
+  assert.equal(r.isError, undefined, r.text);
+  const sent = grid.requests.find((q) => q.cap === "UpdateExperience").body;
+  assert.deepEqual(Object.keys(sent).sort(), ["description", "extended_metadata", "group_id", "maturity", "name", "properties", "public_id", "slurl"]);
+  assert.equal(sent.name, "Quest", "what was not given stays");
+  assert.equal(sent.maturity, 21);
+  assert.equal(sent.properties, 32);
+  assert.equal(sent.group_id, GROUP);
+  assert.equal(sent.slurl, "http://maps.secondlife.com/secondlife/Sandbox/10/20/30");
+  assert.deepEqual(parseMetadata(sent.extended_metadata), { marketplace: "https://marketplace.secondlife.com/stores/1", logo: TEX }, "the logo and link are kept");
+  assert.equal(r.data.private, true);
+  assert.equal(r.data.group, "Quest Makers");
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: changed the experience "Quest" \(description, maturity, location, group, private\)/);
+  // switched off, the link taken away; the privacy set before stays
+  r = await call(ctx, "experience_update", { experience: "Quest", enabled: false, marketplace: "", logo: "none" });
+  assert.equal(r.data.enabled, false);
+  assert.equal(r.data.private, true);
+  assert.equal(r.data.marketplace, "");
+  assert.equal(r.data.logo, undefined);
+  assert.equal(grid.experiences.get(XP_QUEST).properties, 32 | 64);
+  // a field the grid refuses
+  r = await call(ctx, "experience_update", { experience: XP_QUEST, name: "Forbidden word" });
+  assert.equal(r.data.name, "Quest");
+  assert.deepEqual(r.data.refused, [{ field: "name", why: "RestrictedTerm", detail: "forbidden" }]);
+  // nothing to change, a bad place, someone else's experience
+  const updates = grid.requests.filter((q) => q.cap === "UpdateExperience").length;
+  assert.match((await call(ctx, "experience_update", { experience: XP_QUEST })).text, /Give what to change/);
+  assert.match((await call(ctx, "experience_update", { experience: XP_QUEST, location: "over there" })).text, /location is an SLURL/);
+  assert.match((await call(ctx, "experience_update", { experience: XP_OTHER, name: "Mine now" })).text, /does not administer/);
+  assert.equal(grid.requests.filter((q) => q.cap === "UpdateExperience").length, updates);
+});
+
+test("experience_permission allows, blocks and forgets an experience for the avatar", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const grid = experienceGrid(s.agent);
+  let r = await call(ctx, "experience_permission", { experience: "Quest", permission: "allow" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.permission, "allow");
+  const put = grid.requests.find((q) => q.cap === "ExperiencePreferences" && q.method === "PUT");
+  assert.deepEqual(put.body, { [XP_QUEST]: { permission: "Allow" } });
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: allowed the experience "Quest"/);
+  r = await call(ctx, "experience_permission", { experience: XP_OTHER, permission: "block" });
+  assert.equal(grid.choices.get(XP_OTHER), "Block");
+  assert.deepEqual((await call(ctx, "experience_list")).data.blocked.map((x) => x.id), [XP_OTHER]);
+  r = await call(ctx, "experience_permission", { experience: XP_OTHER, permission: "forget" });
+  assert.equal(r.data.permission, "none");
+  assert.ok(grid.requests.some((q) => q.cap === "ExperiencePreferences" && q.method === "DELETE" && q.url.endsWith(`?${XP_OTHER}`)));
+  assert.equal(grid.choices.has(XP_OTHER), false);
+  assert.match((await call(ctx, "experience_permission", { experience: XP_QUEST, permission: "maybe" })).text, /allow, block or forget/);
+  // the limit holds changes back
+  const tight = { ...ctx, limit: (what) => what !== "experience" };
+  assert.match((await call(tight, "experience_permission", { experience: XP_QUEST, permission: "block" })).text, /At most 20 experience changes a minute/);
+  assert.equal(grid.choices.get(XP_QUEST), "Allow");
+});
+
+test("experience_region reads the estate's lists and changes them for an estate manager", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const grid = experienceGrid(s.agent);
+  let r = await call(ctx, "experience_region");
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.region, "Sandbox");
+  assert.deepEqual(r.data.allowed.map((x) => x.name), ["Quest"]);
+  assert.equal(grid.requests.some((q) => q.cap === "RegionExperiences" && q.method === "POST"), false);
+  // blocking takes it off the allowed list; trusting another adds it
+  r = await call(ctx, "experience_region", { block: ["Quest"], trust: [XP_TWIN] });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(grid.region, { allowed: [], blocked: [XP_QUEST], trusted: [XP_TWIN] });
+  assert.deepEqual(r.data.blocked.map((x) => x.name), ["Quest"]);
+  assert.equal(r.data.note, undefined);
+  r = await call(ctx, "experience_region", { remove: [XP_QUEST], allow: [XP_TWIN] });
+  assert.deepEqual(grid.region, { allowed: [XP_TWIN], blocked: [], trusted: [XP_TWIN] });
+  assert.match((await call(ctx, "experience_region", { allow: [XP_QUEST], block: [XP_QUEST] })).text, /lists that say the opposite/);
+  // someone who does not manage the estate is told so, and nothing changes
+  const t = account({ mcp: true }, fakeAgent());
+  const other = experienceGrid(t.agent, { estateManager: false });
+  r = await call(context([t]), "experience_region", { block: [XP_QUEST] });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /estate owner or manager.*Not an estate manager/);
+  assert.deepEqual(other.region.allowed, [XP_QUEST]);
+});
+
+test("object_script compiles a script for an experience, and a rewrite keeps it", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const grid = experienceGrid(s.agent);
+  const src = "default { state_entry() { llRequestExperiencePermissions(llGetOwner(), \"\"); } }";
+  let r = await call(ctx, "object_script", { object: BOX, name: "Gate", source: src, experience: "Quest" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(r.data.experience, { id: XP_QUEST, name: "Quest" });
+  const saves = () => s.agent.calls.filter((c) => c[0] === "saveTaskScript");
+  assert.deepEqual(saves().at(-1).slice(1), [BOX, r.data.item, src, { running: true, experience: XP_QUEST }]);
+  assert.equal(grid.scripts.get(r.data.item), XP_QUEST);
+  // object_contents shows it
+  let c = await call(ctx, "object_contents", { object: BOX });
+  assert.deepEqual(c.data.items.map((x) => [x.name, x.experience]), [["Gate", { id: XP_QUEST, name: "Quest" }]]);
+  // rewritten without naming one: it stays
+  r = await call(ctx, "object_script", { object: BOX, replace: "Gate", source: `${src} // v2` });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(saves().at(-1)[4].experience, XP_QUEST);
+  assert.deepEqual(r.data.experience, { id: XP_QUEST, name: "Quest" });
+  assert.equal(grid.scripts.get(r.data.item), XP_QUEST);
+  // taken off
+  r = await call(ctx, "object_script", { object: BOX, replace: "Gate", source: src, experience: "none" });
+  assert.equal(saves().at(-1)[4].experience, null);
+  assert.equal(r.data.experience, null);
+  assert.equal(grid.scripts.has(r.data.item), false);
+  c = await call(ctx, "object_contents", { object: BOX });
+  assert.equal(c.data.items[0].experience, undefined);
+  // one the account does not contribute to is refused before anything is written
+  const before = s.agent.calls.length;
+  r = await call(ctx, "object_script", { object: BOX, source: src, experience: XP_OTHER });
+  assert.match(r.text, /may not compile scripts for that experience: it contributes to "Quest"/);
+  assert.equal(s.agent.calls.filter((x) => x[0] === "createItem" || x[0] === "saveTaskScript").length, s.agent.calls.slice(0, before).filter((x) => x[0] === "createItem" || x[0] === "saveTaskScript").length);
+});
+
+test("saveTaskScript names the experience to the grid only when one is given", async () => {
+  const { Builder } = await import("../client/src/session/build.js");
+  const bodies = [];
+  const agent = {
+    on: () => () => {},
+    region: { caps: { UpdateScriptTask: "https://sim.example/cap/UpdateScriptTask" } },
+    caps: {
+      llsd: async (url, body) => (bodies.push(body), { uploader: "https://sim.example/up" }),
+      request: async () => ({ ok: true, status: 200, bytes: new TextEncoder().encode(toXML({ state: "complete", compiled: true })) }),
+    },
+  };
+  const b = new Builder(agent);
+  await b.saveTaskScript(null, BOX, NOTE, "default{}");
+  assert.equal("experience" in bodies[0], false);
+  await b.saveTaskScript(null, BOX, NOTE, "default{}", { experience: XP_QUEST });
+  assert.deepEqual(bodies[1].experience, { __llsd: "uuid", v: XP_QUEST });
+  await b.saveTaskScript(null, BOX, NOTE, "default{}", { experience: null });
+  assert.deepEqual(bodies[2].experience, { __llsd: "uuid", v: "00000000-0000-0000-0000-000000000000" });
+});
+
+test("experience_create acquires the experience the grid offers and sets its profile", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const grid = experienceGrid(s.agent, { offer: true });
+  assert.equal((await call(ctx, "experience_list")).data.canAcquire, true);
+  // arguments are checked before anything is made
+  assert.match((await call(ctx, "experience_create", { description: "No name" })).text, /"name" is required/);
+  assert.match((await call(ctx, "experience_create", { name: "Rezzer", maturity: "wild" })).text, /general, moderate or adult/);
+  assert.match((await call(ctx, "experience_create", { name: "Rezzer", group: "Nobody" })).text, /no group called/);
+  assert.equal(grid.requests.some((q) => q.cap === "AgentExperiences" && q.method === "POST"), false);
+  let r = await call(ctx, "experience_create", { name: "Rezzer", description: "Rezzes things", location: "here", private: true });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.created, true);
+  assert.equal(r.data.id, XP_NEW);
+  assert.equal(r.data.name, "Rezzer");
+  assert.equal(r.data.private, true);
+  assert.equal(r.data.location, "http://maps.secondlife.com/secondlife/Sandbox/10/20/30");
+  assert.equal(r.data.owner, "Bot One");
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: made a new experience "Rezzer"/);
+  // it is the account's now, to compile scripts for
+  const list = (await call(ctx, "experience_list")).data;
+  assert.deepEqual(list.owned.map((x) => x.name), ["Quest", "Rezzer"]);
+  assert.equal(list.canAcquire, undefined);
+  r = await call(ctx, "object_script", { object: BOX, name: "Rez", source: "default { state_entry() { } }", experience: "Rezzer" });
+  assert.deepEqual(r.data.experience, { id: XP_NEW, name: "Rezzer" });
+  // nothing more on offer: refused in words, nothing sent
+  const posts = grid.requests.filter((q) => q.cap === "AgentExperiences" && q.method === "POST").length;
+  r = await call(ctx, "experience_create", { name: "Second" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /offers Bot One no new experience: it owns "Quest" .*"Rezzer"/);
+  assert.equal(grid.requests.filter((q) => q.cap === "AgentExperiences" && q.method === "POST").length, posts);
+  // one in ten minutes
+  const t = account({ mcp: true }, fakeAgent());
+  const other = experienceGrid(t.agent, { offer: true });
+  assert.match((await call({ ...context([t]), limit: (what) => what !== "experience-create" }, "experience_create", { name: "Again" })).text, /one new experience in ten minutes/);
+  assert.equal(other.offer, true);
+  // a profile the grid refuses: the experience exists, and the answer says which
+  t.agent.experiences.update = async () => { throw new Error("HTTP 500"); };
+  r = await call(context([t]), "experience_create", { name: "Half" });
+  assert.match(r.text, new RegExp(`The experience was made \\(${XP_NEW}\\), but its profile was not saved: HTTP 500`));
+});
+
+test("a menu is walked: a touch returns its dialog, a button the dialog that follows", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const a = s.agent;
+  const dialog = (message, buttons) => a.emit("script-dialog", { objectId: BOX, objectName: "Door", owner: "Jane", message, channel: -5, buttons });
+  a.touch = () => setTimeout(() => dialog("Main menu", ["Lock", "Colour"]), 20);
+  a.replyDialog = (d, i, label) => label === "Colour" && setTimeout(() => dialog("Which colour?", ["Red", "Blue"]), 20);
+  const t = await call(ctx, "object_touch", { object: BOX });
+  assert.equal(t.data.notices.length, 1);
+  assert.equal(t.data.notices[0].text, "Main menu");
+  const step = await call(ctx, "notice_answer", { notice: t.data.notices[0].id, button: "Colour" });
+  assert.equal(step.data.next.length, 1);
+  assert.deepEqual(step.data.next[0].buttons, ["Red", "Blue", "Ignore"]);
+  // a button that brings nothing: the wait ends, with nothing next
+  const end = await call(ctx, "notice_answer", { notice: step.data.next[0].id, button: "Red", wait: 0.1 });
+  assert.deepEqual(end.data.next, []);
+  assert.equal(end.data.waiting, 0);
+  // notices can wait for one to arrive
+  setTimeout(() => dialog("Later", ["OK"]), 20);
+  const later = await call(ctx, "notices", { wait: 2 });
+  assert.equal(later.data.notices[0].text, "Later");
+  assert.equal((await call(ctx, "notices", { wait: 99 })).isError, true);
+});
+
+test("permission requests are notices; allowing a script to take L$ is left to the user", async () => {
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const a = s.agent;
+  const answers = [];
+  a.answerScriptQuestion = (q, questions) => answers.push(questions);
+  const ask = (questions, more = {}) => a.emit("script-question", { taskId: BOX, itemId: "11111111-0000-0000-0000-00000000000a", objectName: "Dance ball", owner: "Jane Doe", questions, experienceId: null, ...more });
+  ask(0x10 | 0x20);
+  let n = (await call(ctx, "notices")).data.notices[0];
+  assert.equal(n.kind, "permission");
+  assert.deepEqual(n.permissions, ["animate your avatar", "attach to your avatar"]);
+  assert.deepEqual(n.buttons, ["Allow", "Deny"]);
+  await call(ctx, "notice_answer", { notice: n.id, button: "Allow" });
+  assert.deepEqual(answers, [0x30]);
+  // debit: only Deny can be pressed here
+  ask(0x2);
+  n = (await call(ctx, "notices")).data.notices[0];
+  assert.deepEqual(n.userOnly, ["Allow"]);
+  const no = await call(ctx, "notice_answer", { notice: n.id, button: "Allow" });
+  assert.equal(no.isError, true);
+  assert.match(no.text, /for the user/);
+  assert.equal(s.notices.length, 1);
+  await call(ctx, "notice_answer", { notice: n.id, button: "Deny" });
+  assert.deepEqual(answers, [0x30, 0]);
+  // an experience: named, allowed, refused or blocked
+  const XPID = "99999999-0000-0000-0000-000000000009";
+  const set = [];
+  a.experiences = { get: async () => ({ public_id: XPID, name: "Dance Floor" }), setPermission: async (id, choice) => set.push([id, choice]) };
+  ask(0x10 | 0x2000, { experienceId: XPID });
+  await new Promise((r) => setTimeout(r, 10));
+  n = (await call(ctx, "notices")).data.notices[0];
+  assert.equal(n.kind, "experience");
+  assert.equal(n.experience.name, "Dance Floor");
+  assert.match(n.text, /"Dance Floor"/);
+  assert.deepEqual(n.buttons, ["Allow", "Not now", "Block experience"]);
+  await call(ctx, "notice_answer", { notice: n.id, button: "Block experience" });
+  assert.deepEqual(answers, [0x30, 0, 0]);
+  assert.deepEqual(set, [[XPID, "block"]]);
 });

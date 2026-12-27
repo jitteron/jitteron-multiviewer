@@ -2,6 +2,8 @@
 // (script dialogs, offers), and reconnecting. Nothing here touches the DOM, so
 // every logged-in account keeps working while another one is on screen.
 import { Agent, IM } from "../session/agent.js";
+import { permissionNames, PERMISSION_DEBIT } from "../session/script-permissions.js";
+import { bytesToString } from "../net/codec.js";
 import { normalizeLoginUri, sameName } from "./accounts.js";
 
 /** An http(s) address: what a notice may open. */
@@ -72,7 +74,7 @@ export class Session extends Emitter {
     this.rendered = false; // the 3D view is attached to this session
     this.cameraLive = false; // …and drawing, so it moves the agent's camera
     this.balance = null;
-    this.notices = []; // { id, title, text, actions, input?, time }
+    this.notices = []; // { id, title, text, actions, input?, time, kind, from? }
     this.unread = 0; // chat / IM lines and notices not seen yet
     this.tabs = new Map([["local", { label: "Nearby", lines: [], unread: 0 }]]);
     this.activeTab = "local";
@@ -262,20 +264,20 @@ export class Session extends Emitter {
       this.notice("Friendship offer", `${im.fromName}: ${im.text || "would like to be your friend"}`, [
         { label: "Accept", primary: true, fn: () => a.answerFriendship(im, true) },
         { label: "Decline", fn: () => a.answerFriendship(im, false) },
-      ]),
+      ], { kind: "friendship", from: { avatar: im.fromId, name: im.fromName } }),
     );
     a.on("group-invite", (im) => {
       const fee = im.fee > 0 ? ` Joining costs L$${im.fee}.` : "";
       this.notice("Group invitation", `${im.text || "You are invited to join a group."}${fee}`, [
         { label: "Join", primary: true, fn: () => a.groupMgr.answerInvite(im, true) },
         { label: "Decline", fn: () => a.groupMgr.answerInvite(im, false) },
-      ]);
+      ], { kind: "group-invite" });
     });
     a.on("group-notice", (n) => {
       if (n.requested) return; // a past notice asked for in the Groups window
       const group = a.groups.find((g) => g.id === n.groupId)?.name || "a group";
       const attached = n.hasAttachment && n.itemName ? `\n\nAttached: ${n.itemName}` : "";
-      this.notice(`Group notice: ${n.subject || "(no subject)"}`, `From ${n.from} in ${group}\n\n${n.message}${attached}`, [{ label: "OK" }]);
+      this.notice(`Group notice: ${n.subject || "(no subject)"}`, `From ${n.from} in ${group}\n\n${n.message}${attached}`, [{ label: "OK" }], { kind: "group-notice" });
     });
     a.on("inventory-offer", (im) => {
       const fromObject = im.dialog === IM.TASK_INVENTORY_OFFERED;
@@ -287,25 +289,35 @@ export class Session extends Emitter {
       this.notice(who, `offers you: ${im.text || "an item"}`, [
         { label: "Keep", primary: true, fn: () => a.inventory?.answerOffer(im, true) },
         { label: "Discard", fn: () => a.inventory?.answerOffer(im, false) },
-      ]);
+      ], { kind: "inventory-offer", from: fromObject ? { name: im.fromName } : { avatar: im.fromId, name: im.fromName } });
     });
     a.on("script-dialog", (d) => {
       const title = `${d.objectName}${d.owner ? ` (${d.owner})` : ""}`;
+      const from = { object: d.objectId, name: d.objectName, owner: d.owner, ...(d.ownerId ? { ownerId: d.ownerId } : {}), channel: d.channel };
       if (d.buttons[0] === "!!llTextBox!!") {
-        return this.notice(title, d.message, [{ label: "Submit", primary: true, fn: (text) => a.replyDialog(d, 0, text || "") }, { label: "Ignore" }], { input: true });
+        return this.notice(title, d.message, [{ label: "Submit", primary: true, fn: (text) => a.replyDialog(d, 0, text || "") }, { label: "Ignore" }], { input: true, kind: "textbox", from });
       }
       const actions = d.buttons.map((label, i) => ({ label, fn: () => a.replyDialog(d, i, label) }));
       actions.push({ label: "Ignore", quiet: true });
-      this.notice(title, d.message, actions);
+      this.notice(title, d.message, actions, { kind: "dialog", from });
+    });
+    a.on("script-question", (q) => this.onScriptQuestion(q));
+    // llMapDestination: the desktop viewer opens the map there; here the place is offered
+    a.on("script-teleport", (t) => {
+      const [x, y, z] = (t.position || [128, 128, 30]).map((v) => Math.round(Number(v) || 0));
+      this.notice(t.objectName || "Object", `points at a place: ${t.regionName} (${x}, ${y}, ${z})`, [
+        { label: "Teleport", primary: true, fn: () => a.teleportTo(t.regionName, x, y, z).catch((e) => this.system(`Teleport failed: ${e.message}`)) },
+        { label: "Ignore" },
+      ], { kind: "map", from: { name: t.objectName }, place: { region: t.regionName, position: [x, y, z] } });
     });
     // llLoadURL: any object can send one, so only web addresses get an Open button
     // (not javascript:, data:, file: or a protocol that starts a program)
     a.on("load-url", (u) =>
-      this.notice(u.objectName, `${u.message}\n${u.url}`, isWebUrl(u.url) ? [{ label: "Open", primary: true, url: u.url }, { label: "Ignore" }] : [{ label: "OK" }]),
+      this.notice(u.objectName, `${u.message}\n${u.url}`, isWebUrl(u.url) ? [{ label: "Open", primary: true, url: u.url }, { label: "Ignore" }] : [{ label: "OK" }], { kind: "url", from: { ...(u.objectId ? { object: u.objectId } : {}), name: u.objectName } }),
     );
-    a.on("alert", (msg) => msg && this.notice("Notice", msg, [{ label: "OK" }]));
+    a.on("alert", (msg) => msg && this.notice("Notice", msg, [{ label: "OK" }], { kind: "alert" }));
     a.on("object-properties", (p) =>
-      this.notice(p.name || "Object", `${p.description ? p.description + "\n" : ""}Owner: ${a.nameOf(p.owner)}${p.saleType ? `\nFor sale: L$${p.salePrice}` : ""}`, [{ label: "OK" }]),
+      this.notice(p.name || "Object", `${p.description ? p.description + "\n" : ""}Owner: ${a.nameOf(p.owner)}${p.saleType ? `\nFor sale: L$${p.salePrice}` : ""}`, [{ label: "OK" }], { kind: "info", from: { object: p.id, name: p.name } }),
     );
     a.on("teleport", (t) => {
       if (t.state === "start") this.setStatus("online", `Teleporting${t.target ? " to " + t.target : ""}…`);
@@ -373,7 +385,58 @@ export class Session extends Emitter {
     }
   }
 
+  /**
+   * A script asks for permissions (llRequestPermissions), or for the account to
+   * take part in an experience (llRequestExperiencePermissions). The script
+   * waits for the answer; refusing answers with no permissions.
+   */
+  async onScriptQuestion(q) {
+    const a = this.agent;
+    const title = `${q.objectName || "Object"}${q.owner ? ` (${q.owner})` : ""}`;
+    const from = { object: q.taskId, name: q.objectName, owner: q.owner, script: q.itemId };
+    const list = permissionNames(q.questions).map((p) => `• ${p}`).join("\n");
+    const grant = () => a.answerScriptQuestion(q, q.questions);
+    const refuse = () => a.answerScriptQuestion(q, 0);
+    if (q.experienceId) {
+      let xp = null;
+      try {
+        xp = await a.experiences?.get(q.experienceId);
+      } catch {
+        // the name is a nicety: the question is shown without it
+      }
+      if (this.agent !== a) return;
+      const name = xp?.name ? `"${xp.name}"` : q.experienceId;
+      return this.notice(title, `asks you to take part in the experience ${name}.\n\nOnce allowed, scripts of this experience may, without asking again:\n${list || "• act for the experience"}`, [
+        { label: "Allow", primary: true, fn: grant },
+        { label: "Not now", fn: refuse },
+        {
+          label: "Block experience",
+          fn: () => {
+            refuse();
+            a.experiences?.setPermission(q.experienceId, "block").catch((e) => this.system(`The experience could not be blocked: ${e.message}`));
+          },
+        },
+      ], { kind: "experience", from, experience: { id: String(q.experienceId).toLowerCase(), ...(xp?.name ? { name: xp.name } : {}) } });
+    }
+    const debit = !!(q.questions & PERMISSION_DEBIT);
+    const warn = debit ? "\n\nWarning: with this the object can take L$ from this account at any time, as much as it likes. Allow it only for an object you trust fully." : "";
+    this.notice(title, `asks permission to:\n${list}${warn}`, [
+      // paying out of the account is the user's decision alone (the MCP server won't press it)
+      { label: "Allow", primary: !debit, fn: grant, ...(debit ? { userOnly: true } : {}) },
+      { label: "Deny", fn: refuse },
+    ], { kind: "permission", from, permissions: permissionNames(q.questions) });
+  }
+
   onIM(im) {
+    const a = this.agent;
+    // an object's alert (llInstantMessage shown as a dialog) and a URL sent as an IM
+    if (im.dialog === IM.FROM_TASK_AS_ALERT) return this.notice(im.fromName || "Object", im.text, [{ label: "OK" }], { kind: "alert", from: { name: im.fromName } });
+    if (im.dialog === IM.GOTO_URL) {
+      const url = im.bucket instanceof Uint8Array ? bytesToString(im.bucket) : "";
+      return this.notice(im.fromName || "Notice", `${im.text}\n${url}`, isWebUrl(url) ? [{ label: "Open", primary: true, url }, { label: "Ignore" }] : [{ label: "OK" }], { kind: "url", from: { name: im.fromName } });
+    }
+    if (im.dialog === IM.FRIENDSHIP_ACCEPTED) return this.system(`${im.fromName || a?.nameOf?.(im.fromId) || "Someone"} accepted your friendship offer.`);
+    if (im.dialog === IM.INVENTORY_ACCEPTED || im.dialog === IM.INVENTORY_DECLINED) return this.system(`${im.fromName || "Someone"} ${im.dialog === IM.INVENTORY_ACCEPTED ? "accepted" : "declined"} your inventory offer.`);
     if (im.dialog === IM.FROM_OBJECT || im.dialog === IM.FROM_TASK) return this.add("local", { cls: "object owner", who: im.fromName, text: im.text });
     if (im.dialog === IM.MESSAGE_BOX || im.fromId === NULL_UUID) return this.add("local", { cls: "system", text: `${im.fromName ? im.fromName + ": " : ""}${im.text}` });
     if (im.dialog !== IM.MESSAGE && im.dialog !== IM.SESSION_SEND) return;
@@ -405,7 +468,7 @@ export class Session extends Emitter {
       }
     }
     if (im.dialog === IM.REQUEST_TELEPORT) {
-      return this.notice("Teleport request", `${im.fromName}: ${im.text || "requests a teleport"}`, [{ label: "Send offer", primary: true, fn: () => a.offerTeleport(im.fromId) }, { label: "Ignore" }]);
+      return this.notice("Teleport request", `${im.fromName}: ${im.text || "requests a teleport"}`, [{ label: "Send offer", primary: true, fn: () => a.offerTeleport(im.fromId) }, { label: "Ignore" }], { kind: "teleport-request", from: { avatar: im.fromId, name: im.fromName } });
     }
     const listed = acc.acceptTeleportsFrom
       .split(",")
@@ -435,14 +498,15 @@ export class Session extends Emitter {
     this.notice("Teleport offer", `${im.fromName}: ${im.text || "offers a teleport"}`, [
       { label: "Teleport", primary: true, fn: () => a.acceptLure(im) },
       { label: "Decline", fn: () => a.declineLure(im) },
-    ]);
+    ], { kind: "teleport-offer", from: { avatar: im.fromId, name: im.fromName } });
   }
 
   // -------------------------------------------------------------------------
   // Notices (dialogs and offers waiting for an answer)
   // -------------------------------------------------------------------------
   notice(title, text, actions = [{ label: "OK" }], opts = {}) {
-    const n = { id: crypto.randomUUID(), title, text, actions, input: !!opts.input, time: clock() };
+    const { input, kind = "notice", ...more } = opts;
+    const n = { id: crypto.randomUUID(), title, text, actions, input: !!input, time: clock(), kind, ...more };
     this.notices.push(n);
     while (this.notices.length > 50) this.notices.shift();
     this.unread++;

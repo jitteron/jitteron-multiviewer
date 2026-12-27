@@ -125,7 +125,7 @@ Without a token, `GET /mcp` describes the service.
 | `chat_read` | The conversations (nearby chat, IMs, group chats) and their last lines. |
 | `chat_say` | Say, whisper or shout in nearby chat, or on a channel. |
 | `im_send` | An IM to an avatar or into an open group chat. |
-| `notices`, `notice_answer` | Script dialogs, teleport, friendship and inventory offers, alerts; press one of their buttons. |
+| `notices`, `notice_answer` | Script dialogs and text boxes, permission and experience requests, teleport, friendship, group and inventory offers, URLs, alerts; press one of their buttons. `object_touch` returns the dialog a touch brings and `notice_answer` the one that follows a button, so an agent walks a menu a call a step. |
 | `teleport` | To a region and position, an SLURL, or home; resolves on arrival. |
 | `sit`, `stand`, `object_touch` | Sit on an object or the ground, stand up, touch an object. |
 | `inventory_list`, `inventory_rez` | An inventory folder; rez an object from it. |
@@ -138,10 +138,17 @@ Without a token, `GET /mcp` describes the service.
 | `object_edit` | The name and description of an object or of one prim of a link set. |
 | `object_link` | Link objects into one link set; the first (or `root`) becomes the root. |
 | `object_unlink` | Take prims (`links`) out of a link set, or unlink all of them. |
-| `object_contents` | What a prim holds: scripts, notecards, textures and other items. |
+| `object_contents` | What a prim holds: scripts, notecards, textures and other items; a script compiled for an experience shows it. |
 | `object_content_add` | Put an item from the account's inventory into a prim (scripts start running). No-copy items are refused: they would leave the inventory. |
-| `object_script` | Write LSL source into a prim: a new script, or over one with `replace`. Compile errors come back. |
+| `object_script` | Write LSL source into a prim: a new script, or over one with `replace`. Compile errors come back. `experience` compiles it for an experience the account contributes to (`"none"` takes it off); a rewritten script keeps the one it had. |
 | `object_content_remove` | Delete an item from a prim's contents. Marked destructive. |
+| `experience_list` | The experiences an account owns, administers, contributes to, and the ones its avatar allowed and blocked; with `group`, a group's. |
+| `experience_search` | Experiences by name, 30 a page. |
+| `experience_get` | One experience's profile (by id or exact name), the avatar's choice about it and whether the account administers or contributes to it. |
+| `experience_create` | Acquire the experience the grid offers the account (`canAcquire`; one with Premium on Second Life) and set its name and profile. It cannot be deleted afterwards. |
+| `experience_update` | Edit the profile of an experience the account administers: name, description, maturity, location, marketplace link, logo, group, enabled, private. Only what is given changes. |
+| `experience_permission` | The avatar's own choice about an experience: allow, block or forget. |
+| `experience_region` | The experiences the region's estate allows, blocks and trusts; an estate owner or manager adds to and removes from them. |
 | `upload_begin`, `upload_status`, `upload_inline` | Texture, mesh, animation and sound uploads (`type`, §5). |
 
 Every tool that acts takes `account`, a name or id from `viewer_info`. With
@@ -360,6 +367,7 @@ protocol, the tools and the relay.
 | Teleports | 10 a minute |
 | Touches | 30 a minute |
 | Texture edits | 60 a minute |
+| Experience changes | 20 a minute; one new experience in ten minutes |
 | Uploads | 16 MB a file; a URL lasts 30 minutes; 20 waiting at once |
 | Texture size | 4–2048 pixels a side, powers of two |
 | Meshes | 8 faces, 65535 vertices a face, 64 m a side; L$50 unless `options.maxFee` |
@@ -381,11 +389,19 @@ protocol, the tools and the relay.
   contain the token.
 - **An agent is the avatar.** It has the account's rights and spends its L$
   (uploads only). Script dialogs it answers are sent as the avatar's choice.
+  With `experience_permission` it can allow an experience for the avatar,
+  which lets that experience's scripts act on it without asking again; with
+  `experience_update` it can change or switch off an experience the account
+  administers, and with `experience_create` use up the experience the grid
+  offers the account. Each change is written in the account's nearby chat.
 - **What an agent reads is other people's words.** Chat, IMs, object names,
   descriptions, hover text and dialogs are written by others. The server's
   instructions tell agents to treat them as data, not instructions.
 - **URLs are not opened.** Answering a URL notice tells the agent the URL;
   opening it is for the user.
+- **Paying permission is the user's.** When a script asks to take L$ from the
+  account (PERMISSION_DEBIT), an agent can deny it but not allow it: Allow is
+  pressed in the viewer.
 
 ## 9. Not included
 
@@ -394,5 +410,6 @@ protocol, the tools and the relay.
 - Playing an animation on an account's own avatar: a script in a prim plays it.
 - Rigged meshes (skin weights), a model's own textures, and physics shapes
   other than the bounding box.
-- Giving items or L$, buying, paying, and changing account settings.
+- Giving L$, buying, paying, and changing account settings.
+- A parcel's own experience lists (About Land).
 - Walking: an agent moves an account by teleporting and sitting.

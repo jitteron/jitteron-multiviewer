@@ -890,6 +890,8 @@ function renderNotices() {
     badge.hidden = !s.notices.length;
     badge.textContent = s.notices.length;
   }
+  // a toast whose notice was answered elsewhere (the Notices tab, an AI agent) goes with it
+  for (const t of $("toasts").querySelectorAll("[data-notice]")) if (!s.notices.some((n) => n.id === t.dataset.notice)) t.remove();
   if (settings.sideTab !== "notices") return;
   const host = $("notices-list");
   host.replaceChildren();
@@ -1236,12 +1238,15 @@ function noticeToast(s, n) {
     if (settings.sideTab === "notices") return; // already in view
     const el = document.createElement("div");
     el.className = "toast";
+    el.dataset.notice = n.id;
     const card = noticeCard(s, n, () => el.remove());
     card.className = "";
     el.append(card);
     $("toasts").append(el);
     while ($("toasts").childElementCount > 5) $("toasts").firstElementChild.remove();
-    setTimeout(() => el.remove(), 30000);
+    // something to choose (a dialog, a question, an offer) stays until it is answered;
+    // a plain message leaves by itself and waits under Notices
+    if (n.actions.length < 2 && !n.input) setTimeout(() => el.remove(), 30000);
     return;
   }
   toast(n.title, n.text, [
