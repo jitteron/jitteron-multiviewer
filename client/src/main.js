@@ -1603,6 +1603,8 @@ graphics.hooks.onAudio(null);
 const mcpViewer = {
   sessions: () => accounts.map((a) => sessions.get(a.id)).filter(Boolean),
   graphicsSession: () => graphics.session,
+  // the visual parameter table, once the 3D view has loaded the avatar data
+  shapeTable: () => graphics.world?.character?.shapes || null,
   async useGraphics(s) {
     if (graphics.session !== s) await toggleGraphics(s);
     for (let i = 0; i < 80 && graphics.session === s && !graphics.world; i++) await new Promise((r) => setTimeout(r, 250));

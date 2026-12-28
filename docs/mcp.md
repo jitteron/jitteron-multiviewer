@@ -118,6 +118,8 @@ Without a token, `GET /mcp` describes the service.
 | `guide` | The guide for agents, whole or by section. |
 | `viewer_info` | The accounts with MCP on: logged in or not, region, position, parcel, L$, which one has the 3D view, notices waiting; the texture upload fee. |
 | `account_login`, `account_logout` | Log an account in (with its remembered password) or out. |
+| `avatar_shape` | An avatar's body parameters as the grid sent them: the shape sliders per group (body, head, eyes, ears, nose, mouth, chin, torso, legs) with their 0–100 values, sex and hover height; `all` adds the other transmitted parameters (skin, hair, physics, clothing). The account itself or someone in view. |
+| `shape_create` | A new shape in the account's Body Parts from slider values 0–100 (what `avatar_shape` returns, or `{ "Height": 60 }`); sliders not given come from the shape worn now or from the defaults; optionally worn at once. At most 10 a minute. |
 | `region_info` | The whole region an account is in: its name and place on the grid, everyone in it with the parcel each is on, and every parcel: name, description, area, owner, prims, what is allowed there, sale price, landing point, bounds. |
 | `scene` | Avatars and objects round an account or a place: ids, positions, sizes, owners, hover text. |
 | `object_get` | One object: name, description, owner, creator, permissions, its prims and their faces' textures. |

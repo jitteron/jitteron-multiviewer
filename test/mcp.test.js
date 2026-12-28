@@ -1711,3 +1711,95 @@ test("permission requests are notices; allowing a script to take L$ is left to t
   assert.deepEqual(answers, [0x30, 0, 0]);
   assert.deepEqual(set, [[XPID, "block"]]);
 });
+
+test("avatar_shape reads the shape sliders out of an avatar's appearance", async () => {
+  const fs = await import("node:fs");
+  const { ShapeTable } = await import("../client/src/avatar/shape.js");
+  const table = new ShapeTable(JSON.parse(fs.readFileSync(new URL("../server/data/character/visual_params.json", import.meta.url), "utf8")));
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  ctx.viewer.shapeTable = () => table;
+  const a = s.agent;
+  const bytes = table.transmitted.map(() => 0);
+  const at = (id) => table.transmitted.indexOf(id);
+  bytes[at(33)] = 255; // Height
+  bytes[at(80)] = 255; // male
+  a.appearances = new Map([[a.agentId, { params: bytes, hover: 0.1 }], [OTHER, { params: bytes.map(() => 128), hover: 0 }]]);
+  let r = await call(ctx, "avatar_shape");
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.sex, "male");
+  assert.equal(r.data.hoverHeight, 0.1);
+  const height = r.data.sliders.body.find((x) => x.name === "Height");
+  assert.deepEqual({ label: height.label, value: height.value, ends: height.ends }, { label: "Height", value: 100, ends: ["Short", "Tall"] });
+  assert.equal(r.data.other, undefined);
+  // one group, of someone else, by UUID; with the rest of the parameters
+  r = await call(ctx, "avatar_shape", { avatar: OTHER, group: "legs", all: true });
+  assert.deepEqual(Object.keys(r.data.sliders), ["legs"]);
+  assert.ok(r.data.sliders.legs.every((x) => x.value === 50));
+  assert.equal(r.data.sex, "male");
+  assert.ok(r.data.other.length > 50);
+  // someone whose appearance has not come, and a group that does not exist
+  r = await call(ctx, "avatar_shape", { avatar: "cccccccc-0000-0000-0000-00000000000c" });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /has not sent/);
+  assert.equal((await call(ctx, "avatar_shape", { group: "wings" })).isError, true);
+});
+
+test("shape_create makes a shape from slider values and can put it on", async () => {
+  const fs = await import("node:fs");
+  const { ShapeTable } = await import("../client/src/avatar/shape.js");
+  const { parseWearable } = await import("../client/src/session/asset-text.js");
+  const table = new ShapeTable(JSON.parse(fs.readFileSync(new URL("../server/data/character/visual_params.json", import.meta.url), "utf8")));
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  ctx.viewer.shapeTable = () => table;
+  const a = s.agent;
+  const uploads = [];
+  a.transfers.uploadAsset = async (region, type, bytes) => (uploads.push({ type, text: new TextDecoder().decode(bytes) }), { transactionId: "77777777-0000-0000-0000-000000000007" });
+  const worn = [];
+  a.inventory.wear = async (items) => worn.push(...items.map((it) => it.id));
+  const bytes = table.transmitted.map(() => 128);
+  bytes[table.transmitted.indexOf(80)] = 0; // female
+  a.appearances = new Map([[a.agentId, { params: bytes, hover: 0 }]]);
+  // what avatar_shape returns goes straight back in, with one slider changed by name
+  const read = await call(ctx, "avatar_shape");
+  const sliders = read.data.sliders;
+  sliders.body.find((x) => x.name === "Height").value = 100;
+  let r = await call(ctx, "shape_create", { name: "Tall me", sliders, wear: true });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.worn, true);
+  assert.equal(r.data.sex, "female");
+  assert.deepEqual(worn, [r.data.item]);
+  assert.equal(uploads[0].type, 13);
+  const w = parseWearable(uploads[0].text);
+  assert.equal(w.name, "Tall me");
+  assert.equal(w.type, 0);
+  const height = table.byId.get(33)[0];
+  assert.ok(Math.abs(w.params.get(33) - height.max) < 0.001);
+  assert.equal(w.params.get(80), 0);
+  const made = a.calls.find((c) => c[0] === "createItem")[1];
+  assert.deepEqual({ type: made.type, invType: made.invType, folder: made.folder, transactionId: made.transactionId }, { type: 13, invType: 18, folder: "folder-13", transactionId: "77777777-0000-0000-0000-000000000007" });
+  // a plain object by label, from the defaults, as a man; not worn
+  r = await call(ctx, "shape_create", { name: "Short man", sliders: { Height: 0, 34: 50 }, sex: "male", base: "default" });
+  assert.equal(r.data.worn, false);
+  assert.equal(r.data.slidersSet, 2);
+  const m = parseWearable(uploads[1].text);
+  assert.ok(Math.abs(m.params.get(33) - height.min) < 0.001);
+  assert.equal(m.params.get(80), 1);
+  assert.equal(worn.length, 1);
+  // what cannot be: an unknown slider, a value out of range, a label several sliders share
+  for (const bad of [{ sliders: { Wingspan: 5 } }, { sliders: { Height: 140 } }, { sliders: 5 }, { sex: "other" }]) {
+    const no = await call(ctx, "shape_create", { name: "X", ...bad });
+    assert.equal(no.isError, true, JSON.stringify(bad));
+  }
+  const { shapeParams } = await import("../client/src/session/shape-wearable.js");
+  const byLabel = new Map();
+  for (const sp of shapeParams(table).filter((x) => x.sex !== "male")) byLabel.set(sp.label, (byLabel.get(sp.label) || 0) + 1);
+  const shared = [...byLabel].find(([, n]) => n > 1)?.[0];
+  if (shared) {
+    const no = await call(ctx, "shape_create", { name: "X", sliders: { [shared]: 50 } });
+    assert.equal(no.isError, true);
+    assert.match(no.text, /use the id/);
+  }
+  assert.equal(uploads.length, 2);
+});

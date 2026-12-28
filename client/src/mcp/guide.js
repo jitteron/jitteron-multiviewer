@@ -27,6 +27,15 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - \`scene\` lists avatars and objects (link sets) round an account, or round
   \`center\`, nearest first. An account without 3D graphics sees less far
   (its draw distance is smaller).
+- \`avatar_shape\` reads an avatar's body parameters: the shape sliders
+  (height, body fat, head size…) as 0–100, per group, with sex and hover
+  height. For the account itself or anyone in view whose appearance the
+  grid has sent. Mesh bodies have their own shapes on top of these.
+- \`shape_create\` makes a new shape in Body Parts from slider values
+  (the form \`avatar_shape\` returns, or { "Height": 60 }); sliders not
+  given stay as the account's current shape. \`wear: true\` puts it on.
+  Make shapes from the user's numbers or the account's own shape: copying
+  someone else's shape without their leave breaks the grid's rules.
 - \`region_info\` tells about the whole region: everyone in it (with the
   parcel each is on) and its parcels (name, owner, area, prims, what is
   allowed, bounds, and a point \`inside\` each to go to). The first call

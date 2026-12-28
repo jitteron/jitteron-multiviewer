@@ -5,6 +5,9 @@
 // Transmission order: one byte per parameter of group 0 (tweakable) or 3
 // (transmitted, not tweakable), ordered by parameter id.
 
+/** The groups of shape sliders, in the order Edit Appearance shows them. */
+export const SHAPE_GROUPS = ["body", "head", "eyes", "ears", "nose", "mouth", "chin", "torso", "legs"];
+
 export const SEX_PARAM = 80; // "male": > 0.5 means male
 
 function u8ToWeight(v, lo, hi) {

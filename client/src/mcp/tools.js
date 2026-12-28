@@ -21,6 +21,8 @@ import { UPLOAD_TYPES, DEFAULT_MAX_MESH_FEE } from "./uploads.js";
 import { HAND_POSES, MAX_PRIORITY, MAX_DURATION } from "./anim.js";
 import { experienceView, MATURITY } from "../session/experiences.js";
 import { makeSlurl, parseSlurl } from "../net/slurl.js";
+import { ShapeTable, SHAPE_GROUPS, SEX_PARAM as SEX_PARAM_ID } from "../avatar/shape.js";
+import { shapeParams, shapeWeights, createShape } from "../session/shape-wearable.js";
 
 export class ToolError extends Error {}
 const fail = (msg) => {
@@ -484,6 +486,85 @@ async function freshProperties(a, region, o) {
  * An avatar's id from `to`: a UUID, a name the account knows, else the name looked
  * up in people search (only an exact match counts).
  */
+/** An avatar whose appearance this account may have: itself (no `ref`), a UUID, or the name of someone it knows. */
+function findAvatar(ag, ref) {
+  const str = String(ref ?? "").trim();
+  if (!str) return ag.agentId;
+  if (UUID.test(str)) return str.toLowerCase();
+  if (ag.fullName && sameName(ag.fullName, str)) return ag.agentId;
+  const known = [...(ag.names || [])].filter(([, n]) => sameName(n, str)).map(([id]) => id);
+  // a name can belong to an object too (chat learns names): the one with an appearance is the avatar
+  const seen = known.filter((id) => ag.appearances?.has(id));
+  if (seen.length > 1) fail(`More than one avatar here is called "${str}": use the UUID (${seen.join(", ")}).`);
+  if (seen.length || known.length) return seen[0] || known[0];
+  fail(`"${str}" is not an avatar this account sees: scene lists who is in view, with their UUIDs.`);
+}
+
+/**
+ * The visual parameter table (which byte of an appearance is which slider):
+ * the 3D view's when it has loaded one, else read once from the viewer's
+ * character files.
+ */
+let shapeTablePromise = null;
+function shapeTable(ctx) {
+  const drawn = ctx.viewer.shapeTable?.();
+  if (drawn) return Promise.resolve(drawn);
+  shapeTablePromise ??= (async () => {
+    const r = await fetch("/character/visual_params.json");
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    return new ShapeTable(await r.json());
+  })();
+  return shapeTablePromise.catch((e) => {
+    shapeTablePromise = null;
+    fail(`The viewer's table of body parameters could not be read (${e.message}).`);
+  });
+}
+
+/**
+ * The sliders asked for, as Map(param id -> 0..100). `given` is what
+ * avatar_shape returns under `sliders` ({ group: [{ id | name | label, value }] }),
+ * a list of such entries, or a plain { "name, label or id": value }.
+ */
+function sliderValues(table, given, male) {
+  const params = shapeParams(table);
+  const values = new Map();
+  if (given === undefined || given === null) return values;
+  if (typeof given !== "object") fail("sliders is an object: { \"Height\": 60 }, or what avatar_shape returns under `sliders`.");
+  const entries = [];
+  const entry = (e, group) => {
+    if (!e || typeof e !== "object") fail("A slider is { id or name or label, value }.");
+    entries.push({ key: e.id ?? e.name ?? e.label, value: e.value, group });
+  };
+  if (Array.isArray(given)) given.forEach((e) => entry(e));
+  else
+    for (const [k, v] of Object.entries(given)) {
+      if (Array.isArray(v)) {
+        if (!SHAPE_GROUPS.includes(k.toLowerCase())) fail(`"${k}" is not a slider group: ${SHAPE_GROUPS.join(", ")}.`);
+        v.forEach((e) => entry(e, k.toLowerCase()));
+      } else entries.push({ key: k, value: v });
+    }
+  const sexOk = (p) => p.sex === "both" || (p.sex === "male") === male;
+  for (const { key, value, group } of entries) {
+    const k = String(key ?? "").trim();
+    if (!k) fail("A slider needs its id, name or label.");
+    const v = Number(value);
+    if (typeof value === "boolean" || value === null || value === "" || !Number.isFinite(v) || v < 0 || v > 100) fail(`"${k}": a slider's value is 0 to 100.`);
+    let found = /^\d+$/.test(k) ? params.filter((p) => p.id === Number(k)) : [];
+    if (!found.length) {
+      const low = k.toLowerCase();
+      const pool = group ? params.filter((p) => p.group === group) : params;
+      found = pool.filter((p) => p.name.toLowerCase() === low);
+      if (!found.length) found = pool.filter((p) => p.label.toLowerCase() === low);
+      // the same slider exists once for each sex: the one of the shape's sex is meant
+      if (found.length > 1 && found.some(sexOk)) found = found.filter(sexOk);
+    }
+    if (!found.length) fail(`"${k}" is not a shape slider: avatar_shape lists them, with their ids.`);
+    if (found.length > 1) fail(`"${k}" names ${found.length} sliders: use the id (${found.map((p) => `${p.id} ${p.label}, ${p.group}`).join("; ")}).`);
+    values.set(found[0].id, v);
+  }
+  return values;
+}
+
 async function avatarId(ag, ref) {
   const str = String(ref ?? "").trim();
   if (!str) fail("Give `to`: the avatar's UUID or name.");
@@ -945,6 +1026,133 @@ export const TOOLS = [
         });
         if (!complete) out.parcelsNote = ag.scanParcels ? "The grid did not answer about every parcel in time: the list may be short. Ask again in a moment." : "Parcels are not known here.";
       }
+      return out;
+    },
+  },
+  {
+    name: "avatar_shape",
+    title: "An avatar's body parameters",
+    description:
+      "An avatar's body parameters (the shape sliders of its system body), as the grid sent them to this account: per group (body, head, eyes, ears, nose, mouth, chin, torso, legs) each slider's label, `value` 0–100 as Edit Appearance shows it, the internal `name` and `id`, and the ends' labels; also sex and hover height. `avatar` is a name or UUID of someone in view (scene lists them); left out, the account itself. `all: true` adds every other transmitted parameter (skin, hair, eye colour, physics, clothing layers) by internal name. Mesh bodies are shaped by their own HUDs: the sliders then shape only the system body under them.",
+    inputSchema: obj({
+      account: S.account,
+      avatar: { type: "string", description: "A name (\"First Last\" or a username) or UUID of an avatar in view. Left out: the account's own avatar." },
+      group: { type: "string", description: `Only this slider group: ${SHAPE_GROUPS.join(", ")}.` },
+      all: { type: "boolean", description: "Also list the transmitted parameters that are not shape sliders (default false)." },
+    }),
+    readOnly: true,
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      if (a.group !== undefined && !SHAPE_GROUPS.includes(String(a.group).toLowerCase())) fail(`group is one of ${SHAPE_GROUPS.join(", ")}.`);
+      const id = findAvatar(ag, a.avatar);
+      const name = id === ag.agentId ? ag.fullName : ag.nameOf(id);
+      let app = ag.appearances?.get(id);
+      if (!app?.params?.length && id === ag.agentId) {
+        // our own appearance comes after the outfit is sent: wait a moment for it
+        for (let i = 0; i < 20 && !ag.appearances?.get(id)?.params?.length; i++) await sleep(250);
+        app = ag.appearances?.get(id);
+      }
+      if (!app?.params?.length) fail(`The grid has not sent ${name}'s appearance to ${accountName(s)} yet: it comes when the avatar is in view and has finished loading (rebaking). Try again in a moment, or come closer.`);
+      const table = await shapeTable(ctx);
+      const bytes = app.params;
+      const index = new Map(table.transmitted.map((pid, i) => [pid, i]));
+      const value = (byte) => Math.round((byte / 255) * 100);
+      const weight = (d, byte) => r2((byte / 255) * (d.max - d.min) + d.min);
+      const groups = {};
+      const sliderIds = new Set();
+      for (const [pid, defs] of table.byId) {
+        const d = defs.find((x) => x.ui);
+        if (!d || defs[0].group !== 0 || !index.has(pid) || index.get(pid) >= bytes.length) continue;
+        sliderIds.add(pid);
+        const g = d.ui.group;
+        if (a.group && g !== String(a.group).toLowerCase()) continue;
+        const byte = bytes[index.get(pid)];
+        (groups[g] ??= []).push({ label: d.ui.label, value: value(byte), name: d.name, id: pid, ...(d.ui.lo || d.ui.hi ? { ends: [d.ui.lo, d.ui.hi] } : {}), ...(d.sex !== "both" ? { sex: d.sex } : {}), order: d.ui.order });
+      }
+      const sliders = {};
+      for (const g of SHAPE_GROUPS) if (groups[g]) sliders[g] = groups[g].sort((x, y) => x.order - y.order).map(({ order, ...rest }) => rest);
+      const sexIndex = index.get(SEX_PARAM_ID);
+      const out = {
+        account: accountName(s),
+        avatar: name,
+        id,
+        ...(sexIndex !== undefined && sexIndex < bytes.length ? { sex: bytes[sexIndex] > 127 ? "male" : "female" } : {}),
+        ...(app.hover ? { hoverHeight: r2(app.hover) } : {}),
+        sliders,
+      };
+      if (a.all) {
+        out.other = [];
+        for (let i = 0; i < Math.min(bytes.length, table.transmitted.length); i++) {
+          const pid = table.transmitted[i];
+          if (sliderIds.has(pid)) continue;
+          const d = table.byId.get(pid)[0];
+          out.other.push({ name: d.name, id: pid, value: value(bytes[i]), weight: weight(d, bytes[i]) });
+        }
+      }
+      if (bytes.length !== table.transmitted.length) out.note = `The grid sent ${bytes.length} parameters and this viewer knows ${table.transmitted.length}: values past the shorter list are left out.`;
+      return out;
+    },
+  },
+  {
+    name: "shape_create",
+    title: "Make a new shape",
+    description:
+      "Make a new shape (the body part that holds the shape sliders) in the account's Body Parts folder, from slider values 0–100 as avatar_shape gives them. `sliders` is what avatar_shape returns under `sliders`, or a plain object { \"Height\": 60, \"Body Fat\": 20 } keyed by a slider's name, label or id; sliders left out keep the value of `base`: \"current\" (default: the shape this account wears now) or \"default\" (a new shape's defaults). `sex` is male or female (left out: as the base). `wear: true` puts it on, replacing the shape worn; without it the shape is only made. The new shape is the account's own, with full permissions. Copying another person's shape without their leave is against the grid's rules: make shapes from values the user gave or from the account's own.",
+    inputSchema: obj(
+      {
+        account: S.account,
+        name: { type: "string", maxLength: 63, description: "The new shape's name." },
+        description: { type: "string", maxLength: 127 },
+        sliders: { type: ["object", "array"], description: "Slider values 0–100: avatar_shape's `sliders`, a list of { id | name | label, value }, or { name: value }." },
+        sex: { type: "string", enum: ["male", "female"] },
+        base: { type: "string", enum: ["current", "default"], description: "Where sliders that are not given come from (default current)." },
+        wear: { type: "boolean", description: "Wear the new shape (default false)." },
+      },
+      ["name"],
+    ),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const name = String(a.name ?? "").trim();
+      if (!name) fail("Give the shape a name.");
+      if (/[|\r\n]/.test(name)) fail("A name has no | and no line breaks.");
+      if (name.length > 63) fail("A name is at most 63 characters.");
+      const description = String(a.description ?? "").replace(/[|\r\n]+/g, " ").trim();
+      if (description.length > 127) fail("A description is at most 127 characters.");
+      if (a.sex !== undefined && a.sex !== "male" && a.sex !== "female") fail("sex is male or female.");
+      const baseKind = a.base ?? "current";
+      if (baseKind !== "current" && baseKind !== "default") fail("base is current or default.");
+      if (!ag.inventory || !ag.transfers) fail("The account's inventory is not ready yet.");
+      const table = await shapeTable(ctx);
+      let base = null;
+      if (baseKind === "current") {
+        for (let i = 0; i < 20 && !ag.appearances?.get(ag.agentId)?.params?.length; i++) await sleep(250);
+        base = ag.appearances?.get(ag.agentId)?.params || null;
+        if (!base?.length) fail(`The grid has not sent ${accountName(s)}'s own appearance yet, so its current shape is not known: try again in a moment, or use base: "default".`);
+      }
+      const sexIndex = table.transmitted.indexOf(SEX_PARAM_ID);
+      const male = a.sex ? a.sex === "male" : base && sexIndex >= 0 && sexIndex < base.length ? base[sexIndex] > 127 : false;
+      const values = sliderValues(table, a.sliders, male);
+      if (!ctx.limit("shape-create", 10)) fail("At most 10 new shapes a minute.");
+      const weights = shapeWeights(table, { base, values, male });
+      let item;
+      try {
+        item = await createShape(ag, { name, description, weights });
+      } catch (e) {
+        fail(`The shape was not made: ${e.message}.`);
+      }
+      note(s, `made the shape "${name}"`);
+      const out = { account: accountName(s), shape: name, item: item.id, folder: "Body Parts", sex: male ? "male" : "female", base: baseKind, slidersSet: values.size, worn: false };
+      if (a.wear) {
+        try {
+          await ag.inventory.wear([item]);
+          out.worn = true;
+          note(s, `put on the shape "${name}"`);
+        } catch (e) {
+          out.note = `The shape was made but not put on: ${e.message}`;
+        }
+      } else out.next = "It is in Body Parts; wear: true puts a new shape on.";
       return out;
     },
   },
