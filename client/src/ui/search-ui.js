@@ -9,6 +9,7 @@ import { textureBox } from "./texture-image.js";
 import { findSlurls, makeSlurl } from "../net/slurl.js";
 import { watchWorn, detectGear } from "../session/worn.js";
 import { guessLanguage } from "../session/language.js";
+import { joinGroup } from "./groups-ui.js";
 
 /** The profile's tabs: [id, label, the profile parts it shows]. */
 const PROFILE_TABS = [
@@ -87,6 +88,8 @@ export class SearchUI {
       this.start += PAGE_SIZE;
       this.search();
     };
+    this.rowSync = []; // the group rows' Join buttons, kept in step with the account's groups
+    agent.on("groups", () => this.rowSync.forEach((f) => f()));
     this.select("people");
   }
 
@@ -149,6 +152,7 @@ export class SearchUI {
   renderResults(rows, done) {
     const list = this.$(".search-results");
     list.innerHTML = "";
+    this.rowSync = [];
     if (!rows.length) {
       list.innerHTML = `<li class="empty">${done ? "No results." : "Searching…"}</li>`;
     }
@@ -166,11 +170,35 @@ export class SearchUI {
         this.details(r);
       };
       li.ondblclick = () => this.primary(r);
+      if (r.kind === "group") li.append(...this.joinControls(r));
       list.append(li);
     }
     this.$(".count").textContent = rows.length ? `${this.start + 1}–${this.start + Math.min(rows.length, PAGE_SIZE)}${done ? "" : "…"}` : "";
     this.$(".prev").disabled = this.start === 0;
     this.$(".next").disabled = rows.length < PAGE_SIZE;
+  }
+
+  /** A group result's Join button, and "Member" in its place once the account is in the group. */
+  joinControls(r) {
+    const groups = this.agent.groupMgr;
+    const member = Object.assign(document.createElement("span"), { className: "chip", textContent: "Member" });
+    const join = Object.assign(document.createElement("button"), { type: "button", textContent: "Join", title: "Join this group" });
+    const sync = () => {
+      const is = !!groups?.isMember(r.id);
+      member.hidden = !is;
+      join.hidden = is;
+    };
+    join.onclick = async (e) => {
+      e.stopPropagation(); // not a click on the row
+      join.disabled = true;
+      await joinGroup(groups, r.id, r.name, this.toast);
+      join.disabled = false;
+      sync();
+    };
+    join.ondblclick = (e) => e.stopPropagation();
+    sync();
+    this.rowSync.push(sync);
+    return [member, join];
   }
 
   /** Double-click: the obvious thing for that kind of result. */

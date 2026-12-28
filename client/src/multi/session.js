@@ -529,6 +529,13 @@ export class Session extends Emitter {
     return act;
   }
 
+  /** Drop every notice without answering any of them. */
+  clearNotices() {
+    if (!this.notices.length) return;
+    this.notices = [];
+    this.emit("change", "notices");
+  }
+
   // -------------------------------------------------------------------------
   // Chat
   // -------------------------------------------------------------------------

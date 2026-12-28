@@ -11,6 +11,7 @@
 //                           token, so browsers and a CDN in front can cache them
 //   GET  /api/asset         Assets through a per-session cap (bakes, OpenSim caps)
 //   GET  /api/stream        Land media (parcel music and media URLs), piped with CORS
+//   GET  /api/maptile       World map tiles for the 3D map (map servers send no CORS)
 //   GET  /message_template.msg  protocol template downloaded from Firestorm
 //   POST /mcp, PUT /mcp/upload/…, WS /ws/mcp   the MCP interface for AI agents,
 //                           carried to the viewer page that answers it (mcp.js)
@@ -27,6 +28,7 @@ import { loginToSimulator, GRIDS, LOCKED_GRID } from "./login.js";
 import { attachUdpRelay, closeAllRelays } from "./relay.js";
 import { attachCapSocket } from "./capsocket.js";
 import { proxyStream } from "./stream.js";
+import { proxyMapTile } from "./maptile.js";
 import { assertUrlAllowed, safeFetch, initLoopbackAlias, initAllowHosts } from "./netguard.js";
 import { attachMcp } from "./mcp.js";
 import { attachAiProxy } from "./ai-proxy.js";
@@ -490,6 +492,10 @@ const server = http.createServer(async (req, res) => {
       const token = tokenFrom(req, url);
       if (!touchSession(token)) return sendJson(res, 401, { error: "not logged in" });
       return await proxyStream(req, res, url, token);
+    }
+    if (url.pathname === "/api/maptile" && req.method === "GET") {
+      if (!touchSession(tokenFrom(req, url))) return sendJson(res, 401, { error: "not logged in" });
+      return await proxyMapTile(req, res, url);
     }
     if (url.pathname === "/api/logout" && req.method === "POST") {
       sessions.delete(tokenFrom(req, url));

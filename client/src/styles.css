@@ -266,7 +266,8 @@ button.gfx.on { background: var(--accent); color: var(--accent-ink); border-colo
 /* inventory, outfits and build in the side column: their window without its frame */
 .dock:not([hidden]) { display: flex; flex-direction: column; height: 100%; min-height: 0; }
 .dock .dock-empty { padding: 12px; }
-.floater.docked { position: static !important; width: auto !important; height: auto !important; flex: 1; min-width: 0; min-height: 0; resize: none; border: 0; border-radius: 0; box-shadow: none; background: none; }
+/* z-index: a docked window is a flex item, so the number it gets when clicked (Floater.raise) would count, and in time lift it over menus and dialogs */
+.floater.docked { position: static !important; z-index: auto !important; width: auto !important; height: auto !important; flex: 1; min-width: 0; min-height: 0; resize: none; border: 0; border-radius: 0; box-shadow: none; background: none; }
 .floater.docked .floater-title { display: none; }
 .tabs { display: flex; gap: 4px; padding: 6px 6px 0; overflow-x: auto; flex-shrink: 0; }
 .tab { padding: 3px 10px; font-size: 12.5px; border-bottom-left-radius: 0; border-bottom-right-radius: 0; }

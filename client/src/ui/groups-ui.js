@@ -31,6 +31,54 @@ function el(tag, props = {}, ...kids) {
 const button = (label, onclick, props = {}) => el("button", { type: "button", textContent: label, onclick, ...props });
 const fmtDate = (secs) => (secs ? new Date(secs * 1000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }) : "");
 
+/**
+ * Join a group from anywhere (search, the group window). Asks first only when
+ * joining costs money. `profile` saves the lookup when the caller has it.
+ * Resolves to true when the account joined.
+ */
+export async function joinGroup(groups, id, name, toast, profile = null) {
+  try {
+    const p = profile || (await groups.profile(id));
+    const n = p.name || name || "the group";
+    if (!p.open) {
+      toast("Group", `${n} is by invitation only`);
+      return false;
+    }
+    if (p.fee && !(await confirmBox(`Joining ${n} costs L$${p.fee}. Join?`, { ok: "Join", danger: false }))) return false;
+    const ok = await groups.join(id);
+    toast("Group", ok ? `You joined ${n}` : `Could not join ${n}`);
+    return ok;
+  } catch (e) {
+    toast("Group", e.message);
+    return false;
+  }
+}
+
+/**
+ * Leave a group at once. Asks first only when getting back in costs money (the
+ * group has a sign-up fee), or when the fee could not be looked up.
+ * Resolves to true when the account left.
+ */
+export async function leaveGroup(groups, id, name, toast, profile = null) {
+  let p = profile;
+  if (!p) {
+    try {
+      p = await groups.profile(id);
+    } catch {}
+  }
+  const n = p?.name || name || "this group";
+  const ask = !p ? `Could not check whether joining ${n} again costs money. Leave it anyway?` : p.fee ? `Joining ${n} again costs L$${p.fee}. Leave it?` : "";
+  if (ask && !(await confirmBox(ask, { ok: "Leave" }))) return false;
+  try {
+    const ok = await groups.leave(id);
+    toast("Group", ok ? `You left ${n}` : `Could not leave ${n}`);
+    return ok;
+  } catch (e) {
+    toast("Group", e.message);
+    return false;
+  }
+}
+
 export class GroupUI {
   /**
    * @param agent  the account's agent (scoped)
@@ -578,29 +626,17 @@ export class GroupUI {
 
   // ---- membership --------------------------------------------------------------------------------
   async join() {
-    const p = this.data.profile;
-    if (p?.fee && !(await confirmBox(`Joining ${p.name} costs L$${p.fee}. Join?`, { ok: "Join", danger: false }))) return;
-    try {
-      const ok = await this.groups.join(this.id);
-      this.toast("Group", ok ? `You joined ${p?.name || "the group"}` : "Could not join the group");
-      if (ok) setTimeout(() => this.render(), 1500);
-    } catch (e) {
-      this.toast("Group", e.message);
-    }
+    const id = this.id;
+    const ok = await joinGroup(this.groups, id, this.name, this.toast, this.data.profile);
+    if (ok) setTimeout(() => this.id === id && this.render(), 1500);
   }
 
   async leave() {
-    const name = this.data.profile?.name || this.name || "this group";
-    if (!(await confirmBox(`Leave ${name}?`, { ok: "Leave" }))) return;
-    try {
-      const ok = await this.groups.leave(this.id);
-      this.toast("Group", ok ? `You left ${name}` : `Could not leave ${name}`);
-      if (ok) {
-        this.tab = "general";
-        this.render();
-      }
-    } catch (e) {
-      this.toast("Group", e.message);
+    const id = this.id;
+    const ok = await leaveGroup(this.groups, id, this.name, this.toast, this.data.profile);
+    if (ok && this.id === id) {
+      this.tab = "general";
+      this.render();
     }
   }
 

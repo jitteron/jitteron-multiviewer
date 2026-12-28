@@ -25,6 +25,7 @@ import { AiService } from "./ai/engine.js";
 import { AiChatWindow } from "./ai/ui.js";
 import { SharedSettingsView, UsageView, usageAccounts } from "./ai/shared-ui.js";
 import { confirmBox, popupMenu } from "./ui/floater.js";
+import { leaveGroup } from "./ui/groups-ui.js";
 import { defaultStore } from "./ai/store.js";
 import { ChatLogger } from "./chatlog/logger.js";
 import { canPickFolder, savedFolder } from "./chatlog/store.js";
@@ -702,7 +703,14 @@ function renderGroups() {
     const badge = Object.assign(document.createElement("span"), { className: "badge", hidden: true });
     li.onclick = (e) => !e.target.closest("button") && toolsFor(s).showGroup({ kind: "group", id: g.id, name: g.name });
     const chat = button("Chat", () => openGroupChat(s, g.id, g.name));
-    li.append(name, badge, tag, chat);
+    const leave = button("Leave", async () => {
+      leave.disabled = true; // no question, unless getting back in costs money
+      await leaveGroup(a.groupMgr, g.id, g.name, (t, text) => toast(t, text, undefined, undefined, s.label));
+      leave.disabled = false;
+    });
+    leave.className = "danger";
+    leave.title = "Leave this group";
+    li.append(name, badge, tag, chat, leave);
     return {
       li,
       update(x) {
@@ -925,6 +933,13 @@ function renderNotices() {
   const host = $("notices-list");
   host.replaceChildren();
   if (!s.notices.length) host.append(Object.assign(document.createElement("p"), { className: "muted small", textContent: "Script dialogs, teleport offers and other requests for this account appear here." }));
+  else {
+    const clear = button("Clear all", () => s.clearNotices());
+    clear.title = "Remove every notice without answering any of them";
+    const row = Object.assign(document.createElement("div"), { className: "row actions" });
+    row.append(Object.assign(document.createElement("span"), { className: "grow" }), clear);
+    host.append(row);
+  }
   for (const n of [...s.notices].reverse()) host.append(noticeCard(s, n));
 }
 
@@ -1717,7 +1732,7 @@ $("stop-fly-btn").onclick = () => focused()?.agent?.setFlying(false);
 // Panels over the view: world map, shape, AO, sound & media
 // ---------------------------------------------------------------------------
 const PANELS = ["map", "shape", "media", "music"];
-let worldMap = null;
+let worldMap = null; let worldMap3d = null; // the flat map, and its 3D view while "3D Map" is on
 document.querySelectorAll("#s-tools [data-panel]").forEach((b) => b.addEventListener("click", () => togglePanel(b.dataset.panel)));
 document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => {
   $(`panel-${b.dataset.close}`).hidden = true;
@@ -1746,7 +1761,11 @@ function refreshPanels() {
     if (!s?.online) return closePanels();
     ensureWorldMap(s);
     worldMap.show();
-  } else worldMap?.hide();
+    syncMap3d();
+  } else {
+    worldMap?.hide();
+    worldMap3d?.hide();
+  }
   if (!$("panel-shape").hidden) renderShapePanel();
   if (!$("panel-ao").hidden) renderAO();
   renderMusicUI();
@@ -1757,6 +1776,7 @@ function ensureWorldMap(s) {
   if (worldMap?.agent === s.agent) return;
   worldMap?.hide();
   worldMap?.offBlocks?.();
+  dropMap3d();
   const old = $("worldmap");
   const canvas = old.cloneNode(false);
   old.replaceWith(canvas);
@@ -1772,7 +1792,65 @@ function ensureWorldMap(s) {
   });
   worldMap.agent = s.agent;
 }
-$("map-home").onclick = () => worldMap?.recentre();
+$("map-home").onclick = () => {
+  worldMap?.recentre();
+  worldMap3d?.recentre();
+};
+
+// "3D Map": the same map seen from an angle (ui/worldmap3d.js, loaded when first asked for)
+function dropMap3d() {
+  if (!worldMap3d) return;
+  worldMap3d.dispose();
+  worldMap3d = null;
+  const old = $("worldmap3d"); // a fresh canvas: the old one's WebGL context is gone
+  const canvas = old.cloneNode(false);
+  canvas.hidden = true;
+  old.replaceWith(canvas);
+}
+/** Show the flat map or the 3D one, as the 3D Map button says. */
+async function syncMap3d() {
+  const map = worldMap;
+  const on = !!settings.map3d && !!map;
+  $("map-3d").classList.toggle("active", on);
+  $("map-3d").setAttribute("aria-pressed", String(on));
+  if (worldMap3d && worldMap3d.map !== map) dropMap3d(); // another account's
+  if (!on) {
+    if (worldMap3d?.visible && map) [map.cx, map.cy] = worldMap3d.centre(); // the flat map goes on where this one was
+    worldMap3d?.hide();
+    $("worldmap3d").hidden = true;
+    $("worldmap").hidden = false;
+    map?.draw();
+    return;
+  }
+  const fromFlat = !$("worldmap").hidden;
+  if (!worldMap3d) {
+    try {
+      const { WorldMap3D } = await import("./ui/worldmap3d.js");
+      if (worldMap !== map || !settings.map3d || $("panel-map").hidden) return;
+      if (!worldMap3d) {
+        $("worldmap").hidden = true;
+        $("worldmap3d").hidden = false;
+        worldMap3d = new WorldMap3D({ canvas: $("worldmap3d"), status: $("worldmap-status"), agent: map.agent, map, onTeleport: map.onTeleport });
+      }
+    } catch (e) {
+      console.warn("[map] no 3D map", e);
+      dropMap3d();
+      settings.map3d = false;
+      saveSettings();
+      toast("3D Map", `The 3D map could not start: ${e.message}`);
+      return syncMap3d();
+    }
+  }
+  if (fromFlat && map.cx !== null) worldMap3d.setCentre(map.cx, map.cy); // it goes on where the flat map was
+  $("worldmap").hidden = true;
+  $("worldmap3d").hidden = false;
+  worldMap3d.show();
+}
+$("map-3d").onclick = () => {
+  settings.map3d = !settings.map3d;
+  saveSettings();
+  syncMap3d();
+};
 
 // Animation overrider (Firestorm AO sets from #Firestorm/#AO), for the account on screen
 const aoWired = new WeakSet();

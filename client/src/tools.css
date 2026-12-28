@@ -118,7 +118,7 @@ a.button:hover { background: rgba(148, 163, 184, 0.24); }
 .search-form { display: grid; gap: 6px; }
 .search-form .row { align-items: center; flex-wrap: wrap; }
 .search-form select, .search-form input[type=number] { width: auto; flex: 0 1 auto; }
-.search-split { flex: 1; display: grid; grid-template-columns: 2fr 3fr; gap: 8px; min-height: 0; }
+.search-split { flex: 1; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; min-height: 0; }
 .search-results { overflow: auto; border: 1px solid var(--border); border-radius: 8px; background: rgba(2,6,23,.35); }
 .search-results li { cursor: pointer; }
 .search-results li.sel { background: rgba(56,189,248,.2); }
