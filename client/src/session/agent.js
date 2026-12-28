@@ -740,7 +740,10 @@ export class Agent extends Emitter {
         break;
       case "ObjectPropertiesFamily": {
         const d = b.ObjectData[0];
-        this.emit("object-properties", { id: d.ObjectID, owner: d.OwnerID, group: d.GroupID, name: bytesToString(d.Name), description: bytesToString(d.Description), salePrice: d.SalePrice, saleType: d.SaleType });
+        const p = { id: d.ObjectID, owner: d.OwnerID, group: d.GroupID, name: bytesToString(d.Name), description: bytesToString(d.Description), salePrice: d.SalePrice, saleType: d.SaleType };
+        this.emit("object-family", p);
+        // asked for by a search (session/near-search.js): not something to tell the user about
+        if (!this.quietProps?.delete(p.id)) this.emit("object-properties", p);
         break;
       }
       case "ScriptDialog": {
@@ -1673,7 +1676,9 @@ export class Agent extends Emitter {
     region.circuit.send("ObjectDetach", { AgentData: { AgentID: this.agentId, SessionID: this.sessionId }, ObjectData: [{ ObjectLocalID: obj.localId }] }, true);
   }
 
-  requestObjectProperties(region, obj) {
+  /** Ask for an object's name, description and owner; `quiet` when no notice should come of the answer. */
+  requestObjectProperties(region, obj, { quiet = false } = {}) {
+    if (quiet) (this.quietProps ??= new Set()).add(obj.fullId);
     region.circuit.send("RequestObjectPropertiesFamily", { AgentData: { AgentID: this.agentId, SessionID: this.sessionId }, ObjectData: { RequestFlags: 0, ObjectID: obj.fullId } }, true);
   }
 

@@ -194,7 +194,7 @@ The guide is also the resource `jitteron://guide`.
 POST within 30 minutes, with no other login. `upload_inline` takes the file
 as base64 in the call instead.
 
-1. The page reads the picture: PNG, JPEG, WebP, GIF or BMP, up to 16 MB.
+1. The page reads the picture: PNG, JPEG, WebP, GIF or BMP.
 2. It scales it so each side is a power of two, at most `options.maxSize`
    (default 1024, at most 2048). Very long thin pictures are kept to 8:1.
 3. It encodes it as a JPEG 2000 codestream with OpenJPEG compiled to
@@ -231,7 +231,7 @@ model: a `.glb`, or a `.gltf` with its buffers embedded as data: URIs.
 5. It sends the model to the `NewFileAgentInventory` capability, which
    answers with the fee and the model's weights. With `options.quote` it
    stops there and charges nothing. It also stops, uncharged, when the fee is
-   over `options.maxFee` (default L$50) or the balance. Otherwise it sends
+   over `options.maxFee` (when given) or the balance. Otherwise it sends
    the model to the uploader URL the grid gave.
 
 The result has the object's `itemId` in **Objects** (or `options.folder`),
@@ -370,9 +370,9 @@ protocol, the tools and the relay.
 | Touches | 30 a minute |
 | Texture edits | 60 a minute |
 | Experience changes | 20 a minute; one new experience in ten minutes |
-| Uploads | 16 MB a file; a URL lasts 30 minutes; 20 waiting at once |
+| Uploads | no cap on number, rate or file size; a URL lasts 30 minutes |
 | Texture size | 4–2048 pixels a side, powers of two |
-| Meshes | 8 faces, 65535 vertices a face, 64 m a side; L$50 unless `options.maxFee` |
+| Meshes | 8 faces, 65535 vertices a face, 64 m a side; any fee unless `options.maxFee` |
 | Animations | 60 seconds; priority 0–6; the hip within 5 m |
 | Sounds | 30 seconds; one channel, 44.1 kHz |
 | A request | 8 MB; an answer within 3 minutes |

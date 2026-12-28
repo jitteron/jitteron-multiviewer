@@ -17,7 +17,6 @@
 import crypto from "node:crypto";
 import { WebSocketServer } from "ws";
 
-export const MAX_UPLOAD = 16 * 1024 * 1024;
 const MAX_RPC = 8 * 1024 * 1024;
 const TIMEOUT_MS = 180_000; // a picture with graphics to turn on, or an upload, takes a while
 
@@ -36,7 +35,7 @@ export function info(base) {
 export function attachMcp(server, { enabled = true, path = "/ws/mcp", log = console } = {}) {
   const pages = new Map(); // key(token) -> page
   const routes = new Map(); // route -> page
-  const wss = new WebSocketServer({ noServer: true, maxPayload: Math.ceil(MAX_UPLOAD * 1.4) + 65536 });
+  const wss = new WebSocketServer({ noServer: true, maxPayload: 0 }); // no limit: uploads have no size cap
   let nextId = 1;
 
   server.on("upgrade", (req, socket, head) => {
@@ -146,12 +145,7 @@ export function attachMcp(server, { enabled = true, path = "/ws/mcp", log = cons
       if (req.method !== "PUT" && req.method !== "POST") return send(res, 405, { ok: false, error: "Send the file with PUT or POST." }), true;
       const page = routes.get(m[1]);
       if (!page) return send(res, 404, { ok: false, error: "The multiviewer page this upload belongs to is not open." }), true;
-      let data;
-      try {
-        data = await readBody(req, MAX_UPLOAD);
-      } catch {
-        return send(res, 413, { ok: false, error: `The file is too large: the most is ${MAX_UPLOAD} bytes.` }), true;
-      }
+      const data = await readBody(req, Infinity);
       const r = await ask(page, { kind: "upload", upload: m[2], data64: data.toString("base64") });
       return reply(res, r), true;
     }

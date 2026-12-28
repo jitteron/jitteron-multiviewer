@@ -644,6 +644,16 @@ udp.on("message", (raw, rinfo) => {
       send(rinfo, "TransferPacket", { TransferData: { TransferID: t.TransferID, ChannelType: 2, Packet: 0, Status: 0, Data: data.subarray(0, half) } }, true);
       break;
     }
+    case "RequestObjectPropertiesFamily": {
+      // what Nearby objects in the search window asks of every object
+      const d = p.blocks.ObjectData[0];
+      for (const [localId, o] of liveObjects) {
+        const fullId = o.fullId || `dddddddd-0000-4000-8000-${String(localId).padStart(12, "0")}`;
+        if (fullId !== d.ObjectID) continue;
+        send(rinfo, "ObjectPropertiesFamily", { ObjectData: { RequestFlags: d.RequestFlags, ObjectID: fullId, OwnerID: AGENT, GroupID: "00000000-0000-0000-0000-000000000000", BaseMask: 0x7fffffff, OwnerMask: 0x7fffffff, GroupMask: 0, EveryoneMask: 0, NextOwnerMask: 0x82000, OwnershipCost: 0, SaleType: 0, SalePrice: 0, Category: 0, LastOwnerID: AGENT, Name: stringToBytes(o.name || "Object"), Description: stringToBytes(`A ${o.name || "thing"} that stands in the mock region for testing the area search.`) } }, true);
+      }
+      break;
+    }
     case "ObjectSelect":
       for (const d of p.blocks.ObjectData) {
         const o = liveObjects.get(d.ObjectLocalID);

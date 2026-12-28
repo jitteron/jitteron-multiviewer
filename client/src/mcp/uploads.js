@@ -4,7 +4,7 @@
 // the account the grid's upload fee.
 //   texture: a picture scaled to power-of-two sides and encoded as JPEG 2000
 //   mesh:    a glTF model encoded as a mesh asset (mesh.js); the grid quotes
-//            its fee first, and the upload stops when that is over maxFee
+//            its fee first, and the upload stops when that is over options.maxFee
 //   animation: a BVH file made into an .anim, or an .anim checked (anim.js)
 //   sound:   an audio file made into Ogg Vorbis, one channel at 44.1 kHz (sound.js)
 //
@@ -21,8 +21,6 @@ import { parseSkeleton } from "../avatar/formats.js";
 import { toSound as audioToSound, MAX_SOUND_SECONDS } from "./sound.js";
 
 export const UPLOAD_TTL = 30 * 60; // seconds
-export const MAX_UPLOAD = 16 * 1024 * 1024;
-export const MAX_WAITING = 20;
 const PERM = { MOVE: 0x80000, MODIFY: 0x4000, COPY: 0x8000, TRANSFER: 0x2000 };
 const FOLDER_TEXTURE = 0;
 const FOLDER_SOUND = 1;
@@ -31,7 +29,6 @@ const FOLDER_ANIMATION = 20;
 export const UPLOAD_TYPES = ["texture", "mesh", "animation", "sound"];
 /** Types with the grid's fixed upload fee, known before the file arrives. */
 const FIXED_FEE = new Set(["texture", "animation", "sound"]);
-export const DEFAULT_MAX_MESH_FEE = 50;
 const MATERIAL_WOOD = 3; // the physics material the desktop viewer gives uploads
 const PHYSICS_CONVEX_HULL = 2;
 
@@ -151,15 +148,13 @@ export class Uploads {
   async begin(session, name, options, type = "texture") {
     this.sweep();
     const opts = checkOptions(options, type);
-    const waiting = [...this.list_.values()].filter((u) => u.state === "waiting").length;
-    if (waiting >= MAX_WAITING) throw new UploadError(`There are ${MAX_WAITING} uploads waiting for their file already. Send those, or wait for them to lapse (30 minutes).`);
     const nm = String(name || "").trim().slice(0, 63) || { mesh: "Mesh", animation: "Animation", sound: "Sound" }[type] || "Texture";
     const id = crypto.randomUUID().replace(/-/g, "") + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
     // a mesh's fee depends on the model: the grid quotes it when the file arrives
     const price = FIXED_FEE.has(type) ? await this.price(session, type).catch(() => null) : null;
     const u = { id, type, session, name: nm, options: opts, state: "waiting", created: Date.now(), price };
     this.list_.set(id, u);
-    return { id, type, name: nm, url: `${this.base()}/${id}`, expiresIn: UPLOAD_TTL, maxBytes: MAX_UPLOAD, price };
+    return { id, type, name: nm, url: `${this.base()}/${id}`, expiresIn: UPLOAD_TTL, price };
   }
 
   view(u) {
@@ -207,7 +202,6 @@ export class Uploads {
 
   async process(u, data) {
     if (!data?.length) throw new Error("The upload was empty.");
-    if (data.length > MAX_UPLOAD) throw new Error(`The file is ${data.length} bytes; the most is ${MAX_UPLOAD}.`);
     const s = u.session;
     const a = s.agent;
     if (!s.online || !a) throw new Error(`${s.account.username} is not logged in any more.`);
@@ -308,7 +302,7 @@ export class Uploads {
       ...(Object.keys(costs).length ? { costs } : {}),
     };
     if (o.quote) return { quote: true, ...about, next: "Nothing was uploaded or charged. Upload again without options.quote to make it." };
-    const maxFee = o.maxFee ?? DEFAULT_MAX_MESH_FEE;
+    const maxFee = o.maxFee ?? Infinity; // no cap unless the caller set one
     if (fee > maxFee) throw new Error(`The upload costs L$${fee}, more than options.maxFee (L$${maxFee}). Nothing was charged. Ask the user, then upload again with a higher maxFee.`);
     if (fee > 0 && s.balance !== null && s.balance < fee) throw new Error(`The upload costs L$${fee} and ${a.fullName} has L$${s.balance}.`);
     s.system(`AI agent: uploading mesh "${u.name}" (${model.lods.high_lod} triangles, ${model.faces.length} face${model.faces.length === 1 ? "" : "s"}${fee ? `, L$${fee}` : ""})`);

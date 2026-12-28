@@ -111,8 +111,8 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - Lower LODs are simpler copies made by the viewer, which keeps the land
   impact down. \`options.lod: "same"\` keeps the full model at every distance
   (higher land impact). Physics is the bounding box.
-- The grid prices a mesh by its complexity. The fee is asked first: the
-  upload stops, uncharged, when it is over \`options.maxFee\` (default L$50).
+- The grid prices a mesh by its complexity. The fee is asked first: with
+  \`options.maxFee\` the upload stops, uncharged, when it is over that.
   \`options.quote: true\` only asks: fee, land impact, size, faces, triangles.
   Ask the user before spending more than they expect.
 - The result has \`itemId\`: the object in the account's Objects folder (or

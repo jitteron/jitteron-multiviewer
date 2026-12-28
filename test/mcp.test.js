@@ -958,12 +958,15 @@ test("mesh uploads: quote charges nothing, a fee over maxFee stops it, bad model
   assert.equal(q.data.result.fee, "L$80");
   assert.ok(!s.agent.calls.some((c) => c[0] === "send"));
 
-  const over = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model });
+  const over = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model, options: { maxFee: 50 } });
   assert.equal(over.isError, true);
   assert.match(over.text, /costs L\$80, more than options\.maxFee \(L\$50\)\. Nothing was charged/);
   assert.ok(!s.agent.calls.some((c) => c[0] === "send"));
-  const ok = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model, options: { maxFee: 100 } });
+  // without maxFee there is no cap
+  const ok = await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model });
   assert.equal(ok.data.state, "done");
+  // nor on how many uploads follow each other
+  for (let i = 0; i < 4; i++) assert.equal((await call(ctx, "upload_inline", { name: "Cube", type: "mesh", base64: model })).data.state, "done");
 
   const junk = await call(ctx, "upload_inline", { name: "x", type: "mesh", base64: Buffer.from("hello").toString("base64") });
   assert.match(junk.text, /not a glTF model/);

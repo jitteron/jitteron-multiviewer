@@ -1,5 +1,7 @@
 // Search window: People, Groups, Places, Land sales, Events and Classifieds,
 // with paging, a details pane and actions (teleport, IM, offer teleport).
+// Nearby objects and Nearby profiles search what is round the account
+// (session/near-search.js) and show the text that matched under each result.
 // People get a full profile: picture, groups, interests, picks, classifieds,
 // first life and your private notes.
 import { Floater } from "./floater.js";
@@ -10,6 +12,7 @@ import { findSlurls, makeSlurl } from "../net/slurl.js";
 import { watchWorn, detectGear } from "../session/worn.js";
 import { guessLanguage } from "../session/language.js";
 import { joinGroup } from "./groups-ui.js";
+import { NearSearch } from "../session/near-search.js";
 
 /** The profile's tabs: [id, label, the profile parts it shows]. */
 const PROFILE_TABS = [
@@ -29,7 +32,11 @@ const TABS = [
   ["land", "Land"],
   ["events", "Events"],
   ["classifieds", "Classifieds"],
+  ["nearobjects", "Nearby objects"],
+  ["nearpeople", "Nearby profiles"],
 ];
+/** The tabs that search round the account instead of the grid's directory. */
+const NEAR = new Set(["nearobjects", "nearpeople"]);
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
 
@@ -37,6 +44,7 @@ export class SearchUI {
   constructor({ agent, world, chat, toast }) {
     this.agent = agent;
     this.dir = agent.directory;
+    this.near = new NearSearch(agent);
     this.world = world; // for pictures (world.assets); optional
     this.chat = chat;
     this.toast = toast;
@@ -115,9 +123,12 @@ export class SearchUI {
           <input class="minarea sz-num" type="number" min="0" placeholder="Min m²" />
           ${sel("sort", [["price", "Price"], ["sqm", "L$/m²"], ["area", "Area"], ["name", "Name"]])}`
       : "";
-    this.$(".maturity").hidden = tab === "people";
+    this.cancel?.();
+    this.cancel = null;
+    this.start = 0;
+    this.$(".maturity").hidden = tab === "people" || NEAR.has(tab);
     this.$(".q").hidden = tab === "land";
-    this.$(".q").placeholder = { people: "Name", groups: "Group name", places: "Place, keyword", events: "Event", classifieds: "Keyword" }[tab] || "";
+    this.$(".q").placeholder = { people: "Name", groups: "Group name", places: "Place, keyword", events: "Event", classifieds: "Keyword", nearobjects: "Name, description, floating text or owner (empty: everything)", nearpeople: "Text in their profiles (empty: everyone nearby)" }[tab] || "";
     this.$(".search-results").innerHTML = "";
     this.$(".search-detail").textContent = "Select a result for details.";
     this.$(".count").textContent = "";
@@ -131,13 +142,19 @@ export class SearchUI {
     const text = this.$(".q").value.trim();
     const v = (cls) => this.$(`.search-opts .${cls}`)?.value;
     const list = this.$(".search-results");
-    if (this.tab !== "land" && this.tab !== "events" && text.length < 3 && this.tab !== "classifieds") {
+    if (this.tab !== "land" && this.tab !== "events" && text.length < 3 && this.tab !== "classifieds" && !NEAR.has(this.tab)) {
       list.innerHTML = `<li class="empty">Type at least 3 characters.</li>`;
       return;
     }
     this.cancel?.();
     list.innerHTML = `<li class="empty">Searching…</li>`;
     const onUpdate = (rows, done) => this.renderResults(rows, done);
+    // what is nearby comes whole: its pages are cut here, and the list is redrawn as details arrive
+    const onNear = (rows, done, progress) => this.renderResults(rows.slice(this.start), done, { ...progress, found: rows.length });
+    if (this.tab === "nearpeople" && this.agent.rlv?.hideNearby?.()) {
+      list.innerHTML = `<li class="empty">The people nearby are hidden at the moment (RLV).</li>`;
+      return;
+    }
     const m = this.maturity();
     switch (this.tab) {
       case "people": this.cancel = this.dir.people(text, this.start, onUpdate); break;
@@ -145,16 +162,21 @@ export class SearchUI {
       case "places": this.cancel = this.dir.places(text, this.start, { ...m, category: Number(v("cat")) }, onUpdate); break;
       case "events": this.cancel = this.dir.events(text, this.start, { ...m, mode: v("mode"), category: Number(v("cat")) }, onUpdate); break;
       case "classifieds": this.cancel = this.dir.classifieds(text, this.start, { ...m, category: Number(v("cat")) }, onUpdate); break;
+      case "nearobjects": this.cancel = this.near.objects(text, onNear); break;
+      case "nearpeople": this.cancel = this.near.people(text, onNear); break;
       case "land": this.cancel = this.dir.land(this.start, { ...m, type: Number(v("ltype")), maxPrice: Number(v("maxprice")) || 0, minArea: Number(v("minarea")) || 0, sort: v("sort") }, onUpdate); break;
     }
   }
 
-  renderResults(rows, done) {
+  renderResults(rows, done, near = null) {
     const list = this.$(".search-results");
+    const scroll = list.scrollTop; // nearby results are redrawn as they come: the list stays where it was
     list.innerHTML = "";
     this.rowSync = [];
     if (!rows.length) {
-      list.innerHTML = `<li class="empty">${done ? "No results." : "Searching…"}</li>`;
+      const people = this.tab === "nearpeople";
+      const none = near && (done ? (near.total ? "Nothing nearby matches." : `No ${people ? "people" : "objects"} nearby.`) : `Reading ${people ? "profiles" : "objects"}… ${near.known} of ${near.total}`);
+      list.innerHTML = `<li class="empty">${none || (done ? "No results." : "Searching…")}</li>`;
     }
     for (const r of rows.slice(0, PAGE_SIZE)) {
       const li = document.createElement("li");
@@ -163,6 +185,10 @@ export class SearchUI {
       li.querySelector(".name").textContent = r.name;
       li.querySelector(".dist").textContent = info(r);
       if (r.kind === "person" && r.online) li.prepend(Object.assign(document.createElement("span"), { className: "dot on" }));
+      if (near) {
+        if (r.snip) li.append(snippet(r.snip));
+        if (!this.history.length && this.current?.id === r.id) li.classList.add("sel");
+      }
       li.onclick = () => {
         for (const x of list.children) x.classList.remove("sel");
         li.classList.add("sel");
@@ -173,9 +199,10 @@ export class SearchUI {
       if (r.kind === "group") li.append(...this.joinControls(r));
       list.append(li);
     }
-    this.$(".count").textContent = rows.length ? `${this.start + 1}–${this.start + Math.min(rows.length, PAGE_SIZE)}${done ? "" : "…"}` : "";
+    list.scrollTop = scroll;
+    this.$(".count").textContent = rows.length ? `${this.start + 1}–${this.start + Math.min(rows.length, PAGE_SIZE)}${near ? ` of ${near.found}` : ""}${done ? "" : near ? ` · read ${near.known} of ${near.total}…` : "…"}` : "";
     this.$(".prev").disabled = this.start === 0;
-    this.$(".next").disabled = rows.length < PAGE_SIZE;
+    this.$(".next").disabled = near ? rows.length <= PAGE_SIZE : rows.length < PAGE_SIZE;
   }
 
   /** A group result's Join button, and "Member" in its place once the account is in the group. */
@@ -204,7 +231,7 @@ export class SearchUI {
   /** Double-click: the obvious thing for that kind of result. */
   primary(r) {
     if (r.kind === "person") this.chat.openIM(r.id, r.name);
-    else if (r.kind !== "group") this.teleport(r);
+    else if (r.kind !== "group" && r.kind !== "object") this.teleport(r);
   }
 
   async teleport(r) {
@@ -256,6 +283,16 @@ export class SearchUI {
           body = `<p><b>Members:</b> ${g.members} · <b>Join:</b> ${g.open ? (g.fee ? `L$${g.fee}` : "free") : "invitation only"}</p><p><b>Founder:</b> ${esc(this.agent.nameOf(g.founder))}</p><p class="about">${esc(g.charter)}</p>`;
           if (this.openGroup) actions.push(["Group details", () => this.openGroup(r.id, r.name)]);
           if (g.founder && g.founder !== NULL_UUID) actions.push(["Founder's profile", () => this.open({ kind: "person", id: g.founder, name: this.agent.nameOf(g.founder) })]);
+          break;
+        }
+        case "object": {
+          const at = r.pos.map(Math.round);
+          const line = (label, text) => (text ? `<p><b>${label}:</b> ${esc(text)}</p>` : "");
+          body = `${line("Owner", r.ownerName)}<p><b>Where:</b> ${esc(r.region.name || "this region")} (${at.join(", ")}) · ${Math.round(r.distance)} m away</p>${r.saleType ? `<p><b>For sale:</b> L$${r.salePrice}</p>` : ""}${line("Floating text", r.text)}<p class="about">${esc(r.description)}</p>`;
+          if (r.ownerName) actions.push(["Owner's profile", () => this.open({ kind: "person", id: r.owner, name: r.ownerName })]);
+          // a spot beside it, not inside it; only within the region the account is in (pos is in its coordinates)
+          if (r.region === this.agent.region) actions.push(["Go there", () => this.teleportPlace({ region: r.region.name, x: Math.max(1, Math.min(255, r.pos[0] + 1.5)), y: Math.max(1, Math.min(255, r.pos[1])), z: r.pos[2] + 1 })]);
+          actions.push(["Copy key", () => navigator.clipboard?.writeText(r.id).then(() => this.toast("Object", `Copied the key of ${r.name}`), () => {})]);
           break;
         }
         case "event": {
@@ -619,9 +656,21 @@ function link(url) {
   return Object.assign(document.createElement("a"), { href: url, target: "_blank", rel: "noopener noreferrer", textContent: url });
 }
 
+/** The text that matched, under a nearby result: where it was found and the words round it. */
+function snippet(s) {
+  const el = document.createElement("span");
+  el.className = "snip";
+  if (s.label) el.append(Object.assign(document.createElement("b"), { textContent: `${s.label}: ` }));
+  el.append(s.before || "");
+  if (s.match) el.append(Object.assign(document.createElement("mark"), { textContent: s.match }));
+  el.append(s.after || "");
+  return el;
+}
+
 function info(r) {
   switch (r.kind) {
-    case "person": return r.online ? "online" : "";
+    case "object": return `${Math.round(r.distance)} m`;
+    case "person": return r.distance !== undefined ? `${Math.round(r.distance)} m` : r.online ? "online" : "";
     case "group": return `${r.members} members`;
     case "event": return r.date;
     case "place": return `traffic ${Math.round(r.traffic)}`;

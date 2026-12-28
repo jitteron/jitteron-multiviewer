@@ -17,7 +17,7 @@ import { BLANK_MATERIAL, PBR_TEXTURES, editOverride, describeOverride, overrideT
 import { sameName } from "../multi/accounts.js";
 import { parcelAt, ownershipAt, flagNames } from "../world/parcels.js";
 import { GUIDE, guideSection } from "./guide.js";
-import { UPLOAD_TYPES, DEFAULT_MAX_MESH_FEE } from "./uploads.js";
+import { UPLOAD_TYPES } from "./uploads.js";
 import { HAND_POSES, MAX_PRIORITY, MAX_DURATION } from "./anim.js";
 import { experienceView, MATURITY } from "../session/experiences.js";
 import { makeSlurl, parseSlurl } from "../net/slurl.js";
@@ -600,15 +600,6 @@ function note(s, text) {
 }
 
 const PERM = { MOVE: 0x80000, MODIFY: 0x4000, COPY: 0x8000, TRANSFER: 0x2000 };
-
-// Every upload costs the account L$ (the grid's fee), and an agent can be talked
-// into things by what it reads in world: so a few a minute, and a cap an hour.
-const UPLOADS_PER_MINUTE = 3;
-const UPLOADS_PER_HOUR = 20;
-function uploadAllowed(ctx) {
-  if (!ctx.limit("upload", UPLOADS_PER_MINUTE)) fail(`At most ${UPLOADS_PER_MINUTE} uploads a minute.`);
-  if (!ctx.limit("upload", UPLOADS_PER_HOUR, 3_600_000)) fail(`At most ${UPLOADS_PER_HOUR} uploads an hour (each costs L$): ask the user before going on.`);
-}
 
 // What the grid says about the account and an object in every object update
 // (FLAGS_OBJECT_MODIFY, _YOU_OWNER, _MOVE). The update's own OwnerID is usually
@@ -2363,21 +2354,20 @@ export const TOOLS = [
   {
     name: "upload_begin",
     title: "Get a URL to upload a texture, a mesh, an animation or a sound",
-    description: "Start an upload for an account: returns a URL (good for 30 minutes, one file). PUT the file's bytes to it (for example: curl -T sign.png \"<url>\"), up to 16 MB. The grid charges the account its upload fee. The reply, and upload_status, give the result.\n" +
+    description: "Start an upload for an account: returns a URL (good for 30 minutes, one file). PUT the file's bytes to it (for example: curl -T sign.png \"<url>\"). The grid charges the account its upload fee. The reply, and upload_status, give the result.\n" +
       "type \"texture\" (default): a picture (PNG, JPEG, WebP, GIF or BMP), scaled to power-of-two sides (at most options.maxSize, default 1024, up to 2048) and encoded as JPEG 2000; the fee is fixed (viewer_info: usually L$10). options: maxSize, lossless (bigger, sharper), folder (an inventory folder path; default Textures), description.\n" +
-      `type "mesh": a glTF 2.0 model (.glb, or .gltf with embedded buffers; Y up, metres), at most 8 materials (one face each) and 65535 vertices a material, at most 64 m a side. It becomes an object in the inventory (Objects) to rez with inventory_rez. The grid prices it by its complexity: the upload stops, uncharged, when the fee is over options.maxFee (default L$${DEFAULT_MAX_MESH_FEE}); options.quote: true only asks the fee and land impact. options: scale (times the model's size), zUp (the model is Z up already), lod ("auto": simpler copies for distance, lower land impact; "same": the full model at every distance), maxFee, quote, folder, description. Physics is the bounding box; textures in the model are not uploaded.\n` +
+      `type "mesh": a glTF 2.0 model (.glb, or .gltf with embedded buffers; Y up, metres), at most 8 materials (one face each) and 65535 vertices a material, at most 64 m a side. It becomes an object in the inventory (Objects) to rez with inventory_rez. The grid prices it by its complexity: with options.maxFee the upload stops, uncharged, when the fee is over it (no cap without it); options.quote: true only asks the fee and land impact. options: scale (times the model's size), zUp (the model is Z up already), lod ("auto": simpler copies for distance, lower land impact; "same": the full model at every distance), maxFee, quote, folder, description. Physics is the bounding box; textures in the model are not uploaded.\n` +
       `type "animation": a BVH motion file (.bvh) made into a Second Life animation, or a ready .anim file sent as it is (told apart by their contents); the fee is fixed, as for a texture. It goes in the inventory (Animations). BVH: the root joint is the hip; joints are skeleton bones (mPelvis, mChest, … Bento bones) or Poser names (hip, abdomen, chest, neck, head, lCollar, lShldr, lForeArm, lHand, lThigh, lShin, lFoot, r…); Y up, facing +Z, positions in inches; the first frame is the reference pose and is not played; joints that never move from it are left out; at most ${MAX_DURATION} seconds. options: priority (0..${MAX_PRIORITY}, default 3), loop, loopIn, loopOut (seconds), easeIn, easeOut (seconds, default 0.3), handPose (${HAND_POSES.join(", ")}), scale (metres per BVH unit, default 0.0254), reduce (false keeps every frame), folder, description. For an .anim the settings given replace its own; the rest are kept.` +
       "\ntype \"sound\": an audio file made into a Second Life sound (Ogg Vorbis, one channel, 44.1 kHz), at most 30 seconds; the fee is fixed, as for a texture. WAV (PCM) is always read; MP3, FLAC, AAC/M4A and Ogg where the viewer's browser decodes them; stereo is mixed to one channel. An Ogg Vorbis file that is one channel at 44.1 kHz already goes up as it is. It goes in the inventory (Sounds); a script plays it (llPlaySound, llTriggerSound, llLoopSound) by its asset id or, from the prim's contents, by name. options: trim (true keeps the first 30 seconds of a longer sound, else it is refused), folder, description.",
     inputSchema: obj({ account: S.account, name: { type: "string" }, type: { type: "string", enum: UPLOAD_TYPES }, options: { type: "object", additionalProperties: true } }, ["name"]),
     async run(a, ctx) {
       const s = sessionOf(ctx, a);
-      uploadAllowed(ctx);
       const type = a.type || "texture";
       const u = await ctx.uploads.begin(s, a.name, a.options || {}, type);
       const file = { mesh: "model.glb", animation: "motion.bvh or animation.anim", sound: "sound.wav" }[type] || "picture";
       return {
-        uploadId: u.id, type, account: accountName(s), name: u.name, url: u.url, method: "PUT", expiresInSeconds: u.expiresIn, maxBytes: u.maxBytes,
-        fee: type === "mesh" ? `quoted by the grid when the model arrives; the upload stops above L$${a.options?.maxFee ?? DEFAULT_MAX_MESH_FEE} (options.maxFee)` : u.price === null ? "unknown" : `L$${u.price}`,
+        uploadId: u.id, type, account: accountName(s), name: u.name, url: u.url, method: "PUT", expiresInSeconds: u.expiresIn,
+        fee: type === "mesh" ? `quoted by the grid when the model arrives${a.options?.maxFee !== undefined ? `; the upload stops above L$${a.options.maxFee} (options.maxFee)` : ""}` : u.price === null ? "unknown" : `L$${u.price}`,
         how: `curl -sS -T <${file}> "${u.url}"   (any HTTP client: PUT or POST the raw bytes; no headers needed). The reply is JSON with the result; upload_status {"upload": "${u.id}"} gives it again.`,
       };
     },
@@ -2410,7 +2400,6 @@ export const TOOLS = [
       } catch {
         fail("base64 is not valid base64.");
       }
-      uploadAllowed(ctx);
       const u = await ctx.uploads.begin(s, a.name, a.options || {}, a.type || "texture");
       const r = await ctx.uploads.receive(u.id, data);
       if (r.state === "failed") fail(r.error);

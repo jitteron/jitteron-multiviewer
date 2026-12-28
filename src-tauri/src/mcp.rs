@@ -24,7 +24,6 @@ use tauri::ipc::{InvokeBody, Request};
 use tauri::{AppHandle, Emitter, State};
 
 const MAX_RPC: usize = 8 * 1024 * 1024;
-const MAX_UPLOAD: usize = 16 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_secs(180);
 
 struct Reply {
@@ -220,9 +219,11 @@ fn handle(
         if method != tiny_http::Method::Put && method != tiny_http::Method::Post {
             return json(req, 405, serde_json::json!({ "ok": false, "error": "Send the file with PUT or POST." }));
         }
-        let Some(data) = read_body(&mut req, MAX_UPLOAD) else {
-            return json(req, 413, serde_json::json!({ "ok": false, "error": format!("The file is too large: the most is {MAX_UPLOAD} bytes.") }));
-        };
+        // no size cap on uploads
+        let mut data = Vec::new();
+        if req.as_reader().read_to_end(&mut data).is_err() {
+            return json(req, 400, serde_json::json!({ "ok": false, "error": "The file could not be read." }));
+        }
         let data64 = base64::engine::general_purpose::STANDARD.encode(&data);
         let rep = ask(serde_json::json!({ "kind": "upload", "upload": id, "data64": data64 }));
         return respond(req, rep.status, &rep.content_type, rep.body);
