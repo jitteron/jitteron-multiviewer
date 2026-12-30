@@ -5,10 +5,12 @@
 //!
 //!   POST /mcp                       JSON-RPC, `Authorization: Bearer <token>`
 //!   PUT  /mcp/upload/<route>/<id>   a file for an upload begun with upload_begin
+//!   GET  /mcp/file/<route>/<id>     a file the page made for the agent (speech_create with output "file")
 //!   GET  /mcp                       what this is (no token needed)
 //!
 //! A request goes to the page as an `mcp-request` event
-//! (`{ id, kind: "rpc", body }` or `{ id, kind: "upload", upload, data64 }`);
+//! (`{ id, kind: "rpc", body }`, `{ id, kind: "upload", upload, data64 }` or
+//! `{ id, kind: "file", file }`);
 //! the page answers with the `mcp_reply` command. The page starts and stops
 //! the listener (`mcp_start`, `mcp_stop`) as accounts get MCP switched on and off.
 
@@ -226,6 +228,19 @@ fn handle(
         }
         let data64 = base64::engine::general_purpose::STANDARD.encode(&data);
         let rep = ask(serde_json::json!({ "kind": "upload", "upload": id, "data64": data64 }));
+        return respond(req, rep.status, &rep.content_type, rep.body);
+    }
+    if let Some(rest) = path.strip_prefix("/mcp/file/") {
+        let mut parts = rest.split('/');
+        let (r, id) = (parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+        let hex = id.len() == 48 && id.bytes().all(|b| b.is_ascii_hexdigit());
+        if parts.next().is_some() || r != route || !hex {
+            return json(req, 404, serde_json::json!({ "ok": false, "error": "There is no such file." }));
+        }
+        if method != tiny_http::Method::Get {
+            return json(req, 405, serde_json::json!({ "ok": false, "error": "Fetch the file with GET." }));
+        }
+        let rep = ask(serde_json::json!({ "kind": "file", "file": id }));
         return respond(req, rep.status, &rep.content_type, rep.body);
     }
     json(req, 404, serde_json::json!({ "error": "not found" }))

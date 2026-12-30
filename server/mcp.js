@@ -4,6 +4,7 @@
 //   WS   /ws/mcp                 the page: { type: "register", token } once, then answers
 //   POST /mcp                    the Model Context Protocol, Bearer <the page's token>
 //   PUT  /mcp/upload/<route>/<id>  a file for an upload begun with upload_begin
+//   GET  /mcp/file/<route>/<id>    a file the page made for the agent (speech_create with output "file")
 //   GET  /mcp                    what this is (no token needed)
 //
 // Every page that has MCP on makes its own random token and registers it, so
@@ -13,7 +14,8 @@
 //
 // Page <- relay:  { type: "req", id, kind: "rpc", body }
 //                 { type: "req", id, kind: "upload", upload, data64 }
-// Page -> relay:  { type: "res", id, status, contentType, body }
+//                 { type: "req", id, kind: "file", file }
+// Page -> relay:  { type: "res", id, status, contentType, body }   (a file: body64 in place of body)
 import crypto from "node:crypto";
 import { WebSocketServer } from "ws";
 
@@ -81,7 +83,7 @@ export function attachMcp(server, { enabled = true, path = "/ws/mcp", log = cons
         if (!p) return;
         page.pending.delete(m.id);
         clearTimeout(p.timer);
-        p.resolve({ status: Number(m.status) || 200, contentType: m.contentType || "application/json", body: typeof m.body === "string" ? m.body : "" });
+        p.resolve({ status: Number(m.status) || 200, contentType: m.contentType || "application/json", body: typeof m.body64 === "string" ? Buffer.from(m.body64, "base64") : typeof m.body === "string" ? m.body : "" });
       }
     });
     const close = () => page && drop(page);
@@ -149,6 +151,13 @@ export function attachMcp(server, { enabled = true, path = "/ws/mcp", log = cons
       const r = await ask(page, { kind: "upload", upload: m[2], data64: data.toString("base64") });
       return reply(res, r), true;
     }
+    const f = p.match(/^\/mcp\/file\/([0-9a-f]{32})\/([0-9a-f]{48})$/);
+    if (f) {
+      if (req.method !== "GET") return send(res, 405, { ok: false, error: "Fetch the file with GET." }), true;
+      const page = routes.get(f[1]);
+      if (!page) return send(res, 404, { ok: false, error: "The multiviewer page this file belongs to is not open." }), true;
+      return reply(res, await ask(page, { kind: "file", file: f[2] })), true;
+    }
     if (p === "/mcp/info") return send(res, 200, info(base)), true;
     return send(res, 404, { error: "not found" }), true;
   }
@@ -171,7 +180,7 @@ function send(res, status, obj) {
 }
 
 function reply(res, r) {
-  if (r.status === 202 || !r.body) {
+  if (r.status === 202 || !r.body.length) {
     res.writeHead(r.status, cors());
     return res.end();
   }

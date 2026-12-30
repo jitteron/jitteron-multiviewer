@@ -192,6 +192,17 @@ export class Groups {
     this.waiters = new Map(); // "kind:id" -> [resolve]
     this.noticeWaiters = new Map(); // notice id -> resolve
     agent.on("group", (name, b) => this.onReply(name, b));
+    // The grid makes a group the active one when the account joins or creates
+    // it. Nobody chose that, so the one that was active is put back.
+    this.keep = null; // { prev, id (null: any group), until }
+    agent.on("active-group", (g) => {
+      const k = this.keep;
+      if (!k || !g) return;
+      if (Date.now() > k.until) return void (this.keep = null);
+      if (g.id === k.prev || g.id === NULL_UUID || (k.id && g.id !== k.id)) return;
+      this.keep = null;
+      this.agent.activateGroup(k.prev);
+    });
     agent.on("group-notice", (n) => {
       if (!n.requested) return;
       const w = this.noticeWaiters.get(n.noticeId) || [...this.noticeWaiters.values()][0];
@@ -463,7 +474,14 @@ export class Groups {
 
   // ---- the account's own settings in a group ----------------------------------------------------
   activate(id) {
+    this.keep = null; // a choice: nothing is put back after it
     this.agent.activateGroup(id || NULL_UUID);
+  }
+
+  /** Before joining `id` (null: a group being created): remember the active group, to put it back if the grid switches. */
+  keepActive(id = null) {
+    const now = this.agent.activeGroup;
+    if (now) this.keep = { prev: now.id || NULL_UUID, id, until: Date.now() + 20_000 };
   }
 
   setTitle(id, roleId) {
@@ -482,6 +500,7 @@ export class Groups {
 
   // ---- membership ------------------------------------------------------------------------------
   join(id) {
+    this.keepActive(id);
     return this.wait(`join:${id}`, () => this.send("JoinGroupRequest", { AgentData: this.ad(), GroupData: { GroupID: id } }));
   }
 
@@ -501,6 +520,7 @@ export class Groups {
   /** The answer to a group invitation (IM dialog 35 accept / 36 decline). */
   answerInvite(im, accept) {
     this.agent.sendIM(im.fromId, "", { dialog: accept ? 35 : 36, sessionId: im.sessionId, force: true });
+    if (accept) this.keepActive(im.fromId || null); // an invitation comes from the group's id
     if (accept) setTimeout(() => this.refresh(), 1500);
   }
 
@@ -550,6 +570,7 @@ export class Groups {
 
   /** A new group (costs the grid's group creation fee). */
   create({ name, charter = "", showInList = true, insignia = NULL_UUID, fee = 0, open = false, allowPublish = false, mature = false }) {
+    this.keepActive();
     return this.wait("create", () => this.send("CreateGroupRequest", {
       AgentData: this.ad(),
       GroupData: {

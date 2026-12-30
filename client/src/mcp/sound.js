@@ -134,7 +134,7 @@ export function resample(pcm, from, to) {
 }
 
 /** The browser's decoder, for what this file can't read itself (MP3, FLAC, AAC, Ogg): { channels, rate }, or null without one. */
-async function decodeWithBrowser(bytes) {
+export async function decodeAudio(bytes) {
   const AC = globalThis.OfflineAudioContext || globalThis.webkitOfflineAudioContext;
   if (!AC) return null;
   const ctx = new AC(1, 1, SOUND_RATE);
@@ -175,7 +175,7 @@ export async function encodeVorbis(pcm, rate = SOUND_RATE) {
  * @param decode  for tests: bytes -> { channels, rate } | null, in place of the browser's decoder
  * @param encode  for tests: (pcm, rate) -> bytes
  */
-export async function toSound(data, { trim = false } = {}, { decode = decodeWithBrowser, encode = encodeVorbis } = {}) {
+export async function toSound(data, { trim = false } = {}, { decode = decodeAudio, encode = encodeVorbis } = {}) {
   const format = soundFormat(data);
   const ogg = format === "ogg" ? oggVorbisInfo(data) : null;
   const tooLong = (s) => `The sound is ${round2(s)} seconds long; Second Life takes at most ${MAX_SOUND_SECONDS}. Shorten it, or pass options.trim: true to keep the first ${MAX_SOUND_SECONDS} seconds.`;

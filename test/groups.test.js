@@ -153,3 +153,30 @@ test("the account's abilities in a group come from its group list", () => {
   assert.equal(groups.can(GROUP, GP.MEMBER_EJECT), false);
   assert.equal(groups.can(BOB, GP.NOTICES_SEND), false);
 });
+
+test("joining a group does not change the active group: the one before is put back", () => {
+  const { agent, groups, sent } = fakeAgent();
+  const OLD = "99999999-0000-4000-8000-000000000009";
+  const active = (id) => ((agent.activeGroup = { id }), agent.emit("active-group", agent.activeGroup));
+  const activations = () => sent.filter((m) => m.name === "ActivateGroup").map((m) => m.id);
+  active(OLD);
+  groups.join(GROUP).catch(() => {}); // no reply comes in this test
+  active(OLD); // an unrelated report changes nothing
+  assert.deepEqual(activations(), []);
+  active(GROUP); // the grid switched to the joined group
+  assert.deepEqual(activations(), [OLD]);
+  active(OLD);
+  active(GROUP); // later, from somewhere else: left alone
+  assert.deepEqual(activations(), [OLD]);
+  // no group before: none after
+  active(NULL);
+  groups.answerInvite({ fromId: GROUP, sessionId: NULL }, true);
+  active(GROUP);
+  assert.deepEqual(activations(), [OLD, NULL]);
+  // a choice made meanwhile stands
+  active(OLD);
+  groups.join(GROUP).catch(() => {}); // no reply comes in this test
+  groups.activate(GROUP);
+  active(GROUP);
+  assert.deepEqual(activations(), [OLD, NULL, GROUP]);
+});

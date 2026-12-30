@@ -324,6 +324,22 @@ test("relay /api/ai: logged-in only, xAI endpoints and hosts only, forwards the 
     assert.equal(seen[0].init.headers["x-relay-token"], undefined);
     r = await fetch(`${base}/api/ai/models`, { method: "POST", headers: { "x-relay-token": "good" }, body: "{}" });
     assert.equal(r.status, 405);
+    // speech (the MCP tool speech_create): the sound comes back as it is
+    const mp3 = Uint8Array.from([0xff, 0xfb, 0x90, 0x00, 0x80, 0xfe]);
+    seen.length = 0;
+    const speechHandle = attachAiProxy({ authorize: () => true, readBody, hosts, fetchImpl: async (url, init) => (seen.push({ url, init }), new Response(mp3, { headers: { "content-type": "audio/mpeg" } })) });
+    const speechServer = http.createServer(async (req, res) => void (await speechHandle(req, res, new URL(req.url, "http://x"))));
+    await new Promise((r) => speechServer.listen(0, "127.0.0.1", r));
+    try {
+      r = await fetch(`http://127.0.0.1:${speechServer.address().port}/api/ai/tts`, { method: "POST", headers: { authorization: "Bearer xai-abc" }, body: '{"text":"Hi"}' });
+      assert.equal(r.headers.get("content-type"), "audio/mpeg");
+      assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [...mp3]);
+      assert.deepEqual([seen[0].url, seen[0].init.method, seen[0].init.headers.Authorization, seen[0].init.headers.Accept], ["https://api.x.ai/v1/tts", "POST", "Bearer xai-abc", undefined]);
+      r = await fetch(`http://127.0.0.1:${speechServer.address().port}/api/ai/tts/voices`, { method: "POST", body: "{}" });
+      assert.equal(r.status, 405);
+    } finally {
+      speechServer.close();
+    }
   } finally {
     server.close();
   }

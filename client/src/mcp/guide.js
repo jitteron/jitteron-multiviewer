@@ -139,6 +139,48 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   \`llPlaySound("<assetId>", 1.0)\`, \`llTriggerSound\` or \`llLoopSound\`; or
   put the item in the prim (\`object_content_add\`) and play it by name.
 
+## Speech
+
+- \`speech_create\` has a text spoken by one of xAI's Grok voices and uploads
+  it as a sound (above): the result has each sound's \`assetId\`, \`itemId\`
+  and length. It costs the grid's upload fee, and xAI charges the user's key
+  for what is spoken.
+- It needs an xAI API key in the multiviewer: the account's own AI key, or
+  the default one in the shared AI settings. Without one it is refused; only
+  the user can enter it. \`speech_create\` without \`text\` says whether
+  there is a key, and lists the voices, the actions and the settings.
+- How it sounds: \`voice\` (default eve), \`rate\` (percent faster or slower,
+  -30 to 50), \`pitch\` (semitones, -4 to 4), \`mood\` (0 sad, 0.5 neutral,
+  1 happy), \`natural\` (pauses at "..." and dashes, and soft and slow speech
+  when sad; default true) and \`pace\`: \`slowFaster\` and \`fastSlower\`
+  switch between two speeds at every "..." in the text.
+- Actions in the text are acted out, not read. A sound at one place:
+  \`[laugh]\`, \`[chuckle]\`, \`[giggle]\`, \`[cry]\`, \`[sigh]\`, \`[breath]\`,
+  \`[inhale]\`, \`[exhale]\`, \`[tsk]\`, \`[tongue-click]\`, \`[lip-smack]\`,
+  \`[hum-tune]\`, \`[pause]\`, \`[long-pause]\`. A way to speak some words:
+  \`<whisper>…</whisper>\`, and likewise soft, loud, build-intensity,
+  decrease-intensity, higher-pitch, lower-pitch, slow, fast, sing-song,
+  singing, emphasis. Both can be written in words too: \`(laughs)\`,
+  \`*sighs*\`, \`(whispering) come here\`; a way of speaking asked for in
+  words is for what follows it, up to the next one or the end of the line.
+- What is only seen (\`*smiles*\`, \`*waves*\`), Markdown, web addresses and
+  emoji are left out. \`kind: "read"\` is for a longer text read aloud: there
+  asterisks are emphasis, and "haha" is a word.
+- \`preview: true\` shows what would be sent to the voice, without speaking
+  or charging anything.
+- To mix or edit the speech before it is uploaded (music under it, several
+  voices in one sound, an effect), ask for it back: \`output: "file"\` gives
+  a URL to GET a WAV file from (one channel, 44.1 kHz, 16 bit; good for 30
+  minutes), and \`output: "inline"\` gives base64 of an Ogg Vorbis file in
+  the result (at most 60 seconds; it is large, so prefer the file). Nothing
+  is uploaded and no L$ are spent, the speech can be of any length, and the
+  account need not be logged in. Upload what you made of it as a sound
+  (\`upload_begin\` or \`upload_inline\` with \`type: "sound"\`).
+- A sound holds 30 seconds. Longer speech is refused (nothing is uploaded)
+  unless \`split: true\`, which uploads it as several sounds cut at pauses,
+  each at the upload fee; asking again for the same speech does not have it
+  spoken again. At most 6000 characters a speech.
+
 ## Animations
 
 - \`upload_begin\` with \`type: "animation"\` takes a BVH motion file (.bvh)
@@ -278,6 +320,7 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 
 - Editing prim shapes (cuts, hollow, twist).
 - Uploading other assets: textures, meshes, animations and sounds only.
+- Speaking in voice chat: speech is made as sounds, which scripts play.
 - Giving L$, buying, and anything with the account's password.
 - A parcel's own experience lists (About Land).
 `;

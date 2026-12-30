@@ -20,6 +20,7 @@ const { textureSize, powerOfTwo, encodeJ2C, sniffImage, openjpeg } = await impor
 const { handleBody } = await import("../client/src/mcp/rpc.js");
 const { rotate } = await import("../client/src/mcp/tools.js");
 const { Uploads } = await import("../client/src/mcp/uploads.js");
+const { Files } = await import("../client/src/mcp/files.js");
 const { parseTextureEntry } = await import("../client/src/world/objects.js");
 const { attachMcp, routeOf } = await import("../server/mcp.js");
 const { JpxImage } = require("jpeg2000");
@@ -1197,6 +1198,8 @@ test("the relay passes /mcp to the page whose token it carries, and uploads by r
       if (m.type === "registered") return resolve(m.route);
       if (m.type !== "req") return;
       seen.push(m);
+      // a file the page made goes back as bytes
+      if (m.kind === "file") return ws.send(JSON.stringify({ type: "res", id: m.id, status: 200, contentType: "audio/wav", body64: Buffer.from([82, 73, 70, 70, 0, 255]).toString("base64") }));
       const body = m.kind === "rpc" ? JSON.stringify({ jsonrpc: "2.0", id: JSON.parse(m.body).id, result: { echo: JSON.parse(m.body).method } }) : JSON.stringify({ ok: true, got: Buffer.from(m.data64, "base64").length });
       ws.send(JSON.stringify({ type: "res", id: m.id, status: 200, contentType: "application/json", body }));
     }),
@@ -1224,6 +1227,13 @@ test("the relay passes /mcp to the page whose token it carries, and uploads by r
     r = await fetch(`${base}/mcp/upload/${"0".repeat(32)}/${id}`, { method: "PUT", body: "x" });
     assert.equal(r.status, 404);
     assert.equal(seen.length, 2, "only the page's own requests reached it");
+    r = await fetch(`${base}/mcp/file/${route}/${id}`);
+    assert.equal(r.headers.get("content-type"), "audio/wav");
+    assert.deepEqual([...new Uint8Array(await r.arrayBuffer())], [82, 73, 70, 70, 0, 255]);
+    assert.equal(seen.at(-1).file, id);
+    assert.equal((await fetch(`${base}/mcp/file/${route}/${id}`, { method: "PUT", body: "x" })).status, 405);
+    assert.equal((await fetch(`${base}/mcp/file/${"0".repeat(32)}/${id}`)).status, 404);
+    assert.equal(seen.length, 3);
   } finally {
     ws.close();
     server.close();
@@ -1805,4 +1815,178 @@ test("shape_create makes a shape from slider values and can put it on", async ()
     assert.match(no.text, /use the id/);
   }
   assert.equal(uploads.length, 2);
+});
+
+// ---------------------------------------------------------------------------
+// speech: a text spoken by a Grok voice, as sounds (speech_create)
+// ---------------------------------------------------------------------------
+/** A context with a fake xAI: every piece of text is `seconds(text)` of tone. `key` "" is a viewer without a key. */
+function speechContext(s, { key = "xai-test", seconds = () => 2, answer = null } = {}) {
+  const ctx = context([s]);
+  const asked = [];
+  const fetch = async (url, init) => {
+    asked.push({ url, auth: init.headers.Authorization, body: init.body ? JSON.parse(init.body) : null });
+    if (answer) return answer(url);
+    if (url.endsWith("/tts/voices")) return Response.json({ voices: [{ voice_id: "Nova", name: "Nova", language: "nb", gender: "female" }, { voice_id: "leo", name: "Leo", language: "en" }] });
+    return new Response(Buffer.from(JSON.parse(init.body).text), { headers: { "content-type": "audio/mpeg" } });
+  };
+  ctx.viewer.speechAi = async () => ({ apiKey: key, baseUrl: "https://api.x.ai/v1", fetch });
+  ctx.files = new Files({ base: () => "http://127.0.0.1:8082/mcp/file/r" });
+  ctx.speechOptions = { decode: async (mp3) => new Float32Array(Math.round(seconds(Buffer.from(mp3).toString()) * 44100)).map((_, i) => 0.4 * Math.sin(i / 20)) };
+  return { ctx, asked };
+}
+
+test("speech_create: refused without an xAI key; the voices, actions and settings are listed either way", async () => {
+  const { forgetSpeech } = await import("../client/src/mcp/speech.js");
+  forgetSpeech();
+  const s = account({ mcp: true }, soundAgent());
+  const none = speechContext(s, { key: "" });
+  const no = await call(none.ctx, "speech_create", { text: "Hello there" });
+  assert.equal(no.isError, true);
+  assert.match(no.text, /no xAI API key for Bot One.*shared AI settings/);
+  let list = await call(none.ctx, "speech_create", {});
+  assert.equal(list.data.key, false);
+  assert.match(list.data.note, /no xAI API key/);
+  assert.equal(list.data.voices.length, 28);
+  assert.deepEqual(list.data.voices[0], { id: "eve", name: "Eve", locale: "en", suggested: true });
+  assert.equal(list.data.actions.length, 26);
+  assert.deepEqual(list.data.actions.find((x) => x.name === "Whisper"), { write: "<whisper>words</whisper>", name: "Whisper", group: "Volume" });
+  assert.deepEqual(Object.keys(list.data.settings.pace), ["steady", "slowFaster", "fastSlower"]);
+  assert.equal(none.asked.length, 0);
+  assert.equal(s.agent.calls.some((c) => c[0] === "upload"), false);
+  // a context that knows nothing of keys (no speechAi) is one without a key
+  delete none.ctx.viewer.speechAi;
+  assert.match((await call(none.ctx, "speech_create", { text: "Hello" })).text, /no xAI API key/);
+
+  // with a key the voices are the ones xAI lists, the suggested first
+  const { ctx, asked } = speechContext(s);
+  list = await call(ctx, "speech_create", {});
+  assert.equal(list.data.key, true);
+  assert.deepEqual(list.data.voices, [{ id: "leo", name: "Leo", locale: "en", suggested: true }, { id: "nova", name: "Nova", locale: "nb", gender: "female" }]);
+  assert.deepEqual([asked[0].url, asked[0].auth], ["https://api.x.ai/v1/tts/voices", "Bearer xai-test"]);
+  // a key xAI turns away: the known voices, and why
+  const bad = speechContext(s, { answer: () => Response.json({ error: "Incorrect API key" }, { status: 401 }) });
+  list = await call(bad.ctx, "speech_create", {});
+  assert.match(list.data.note, /Grok: Incorrect API key/);
+  assert.equal(list.data.voices.length, 28);
+  const refused = await call(bad.ctx, "speech_create", { text: "Hello" });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /^Grok: Incorrect API key$/);
+});
+
+test("speech_create: the text is cleaned, spoken by the voice asked for and uploaded as a sound", async () => {
+  const { forgetSpeech } = await import("../client/src/mcp/speech.js");
+  const { oggVorbisInfo } = await import("../client/src/mcp/sound.js");
+  forgetSpeech();
+  const s = account({ mcp: true }, soundAgent());
+  s.agent.benefits = { sound_upload_cost: 10 };
+  const { ctx, asked } = speechContext(s);
+  // a preview speaks nothing
+  const pre = await call(ctx, "speech_create", { text: "*waves* Hello! (laughs) See https://x.y/z", preview: true });
+  assert.deepEqual(pre.data.sent, [{ text: "Hello! [laugh] See", speed: 1 }]);
+  assert.equal(asked.length, 0);
+
+  const r = await call(ctx, "speech_create", { text: "*waves* Hello! (laughs) It costs $5", name: "Greeting", voice: "Luna", rate: 20 });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.speech, "Luna, rate +20%");
+  assert.equal(r.data.seconds, 2);
+  assert.deepEqual(r.data.sounds, [{ name: "Greeting", assetId: "ffffffff-0000-0000-0000-000000000006", itemId: "ffffffff-0000-0000-0000-000000000007", seconds: 2, fee: "L$10" }]);
+  assert.match(r.data.use, /llPlaySound\("ffffffff-0000-0000-0000-000000000006", 1\.0\)/);
+  assert.equal(asked.length, 1);
+  assert.equal(asked[0].url, "https://api.x.ai/v1/tts");
+  assert.equal(asked[0].auth, "Bearer xai-test");
+  assert.deepEqual(asked[0].body, { text: "Hello! [laugh] It costs $5", voice_id: "luna", language: "auto", speed: 1.2, text_normalization: false, output_format: { codec: "mp3", sample_rate: 24000, bit_rate: 128000 } });
+  const [, cap, body, bytes] = s.agent.calls.find((c) => c[0] === "upload");
+  assert.equal(cap, "NewFileAgentInventory");
+  assert.deepEqual([body.asset_type, body.name, body.folder_id.v, body.expected_upload_cost.v], ["sound", "Greeting", "sounds", 10]);
+  assert.match(body.description, /^Speech \(Luna, rate \+20%\) made by an AI agent/);
+  const ogg = oggVorbisInfo(bytes);
+  assert.deepEqual([ogg.channels, ogg.rate], [1, 44100]);
+  assert.ok(Math.abs(ogg.duration - 2) < 0.01, `${ogg.duration}`);
+
+  // variable speed: one request for each stretch; a higher pitch is made by playing it faster, and asked for slower
+  const two = await call(ctx, "speech_create", { text: "It costs $5... really", pace: "slowFaster", pitch: 4, natural: false });
+  assert.equal(two.isError, undefined, two.text);
+  assert.deepEqual(two.data.sent, [{ text: "It costs $5...", speed: 0.7 }, { text: "really", speed: 0.873 }]);
+  assert.deepEqual(asked.slice(1).map((x) => [x.body.text, x.body.speed, x.body.text_normalization]), [["It costs $5...", 0.7, true], ["really", 0.873, true]]);
+  assert.ok(Math.abs(two.data.seconds - 4 / 2 ** (4 / 12)) < 0.02, `${two.data.seconds}`);
+  assert.equal(two.data.sounds[0].name, "Speech");
+
+  // what cannot be: nothing to say, settings out of range, an account that is not logged in
+  assert.match((await call(ctx, "speech_create", { text: "*smiles*" })).text, /nothing to speak/);
+  assert.match((await call(ctx, "speech_create", { text: "Hi", rate: 80 })).text, /rate is .*-30 to 50/);
+  assert.match((await call(ctx, "speech_create", { text: "Hi", pace: "wobbly" })).text, /pace is one of/);
+  assert.match((await call(ctx, "speech_create", { text: "x".repeat(6001) })).text, /at most 6000/);
+  assert.equal(asked.length, 3);
+});
+
+test("speech_create: speech longer than a sound holds is refused, or with split uploaded as several, spoken once", async () => {
+  const { forgetSpeech } = await import("../client/src/mcp/speech.js");
+  forgetSpeech();
+  const s = account({ mcp: true }, soundAgent());
+  s.agent.benefits = { sound_upload_cost: 10 };
+  const { ctx, asked } = speechContext(s, { seconds: () => 35 });
+  const no = await call(ctx, "speech_create", { text: "A long story", name: "Story" });
+  assert.equal(no.isError, true);
+  assert.match(no.text, /35 seconds long.*at most 30.*split: true to upload it as 2 sounds \(L\$10 each, L\$20 in all\)/);
+  assert.equal(s.agent.calls.some((c) => c[0] === "upload"), false);
+  // too little L$ for all of it: nothing goes up
+  s.balance = 15;
+  assert.match((await call(ctx, "speech_create", { text: "A long story", name: "Story", split: true })).text, /costs L\$20 in all and Bot One has L\$15/);
+  assert.equal(s.agent.calls.some((c) => c[0] === "upload"), false);
+  s.balance = 500;
+  const r = await call(ctx, "speech_create", { text: "A long story", name: "Story", split: true });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(r.data.sounds.map((x) => x.name), ["Story 1", "Story 2"]);
+  assert.ok(r.data.sounds.every((x) => x.seconds <= 30));
+  assert.ok(Math.abs(r.data.sounds[0].seconds + r.data.sounds[1].seconds - 35) < 0.02);
+  assert.match(r.data.use, /2 sounds, in order/);
+  assert.deepEqual(s.agent.calls.filter((c) => c[0] === "upload").map((c) => c[2].name), ["Story 1", "Story 2"]);
+  // the three calls had it spoken once
+  assert.equal(asked.length, 1);
+});
+
+test("speech_create output file and inline: the speech goes back to the agent, of any length, and nothing is uploaded", async () => {
+  const { forgetSpeech } = await import("../client/src/mcp/speech.js");
+  const { decodeWav, oggVorbisInfo } = await import("../client/src/mcp/sound.js");
+  const { McpService } = await import("../client/src/mcp/bridge.js");
+  forgetSpeech();
+  // (not logged in: there is nothing to upload)
+  const s = account({ mcp: true });
+  const { ctx, asked } = speechContext(s, { seconds: () => 35 });
+  const r = await call(ctx, "speech_create", { text: "A long story", name: "My story!", output: "file" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.seconds, 35);
+  assert.equal(r.data.sounds, undefined);
+  assert.match(r.data.file.url, /^http:\/\/127\.0\.0\.1:8082\/mcp\/file\/r\/[0-9a-f]{48}$/);
+  assert.deepEqual([r.data.file.name, r.data.file.method, r.data.file.expiresInSeconds], ["My story.wav", "GET", 1800]);
+  assert.match(r.data.how, /curl -sS -o "My story\.wav" "http/);
+  assert.match(r.data.next, /upload_begin/);
+  const kept = ctx.files.get(r.data.file.url.split("/").at(-1));
+  assert.equal(kept.type, "audio/wav");
+  assert.equal(kept.bytes.length, r.data.file.bytes);
+  const pcm = decodeWav(kept.bytes);
+  assert.deepEqual([pcm.channels.length, pcm.rate, pcm.channels[0].length], [1, 44100, 35 * 44100]);
+  assert.equal(ctx.files.get("0".repeat(48)), null);
+
+  // inline: an Ogg Vorbis file as upload_inline takes it; the same speech is not spoken again
+  const inl = await call(ctx, "speech_create", { text: "A long story", output: "inline" });
+  assert.equal(inl.isError, undefined, inl.text);
+  const ogg = oggVorbisInfo(Buffer.from(inl.data.base64, "base64"));
+  assert.deepEqual([ogg.channels, ogg.rate, Math.round(ogg.duration)], [1, 44100, 35]);
+  assert.equal(inl.data.bytes, Buffer.from(inl.data.base64, "base64").length);
+  assert.equal(asked.length, 1);
+  const long = speechContext(s, { seconds: () => 61 });
+  assert.match((await call(long.ctx, "speech_create", { text: "An even longer story", output: "inline" })).text, /61 seconds long; at most 60 can be given inline/);
+  assert.match((await call(ctx, "speech_create", { text: "Hi", output: "tape" })).text, /output is one of: sound, file, inline/);
+  // uploading still wants the account logged in
+  assert.match((await call(ctx, "speech_create", { text: "Hi" })).text, /not logged in/);
+
+  // the page answers a request for the file with its bytes, and one for a file it does not have with 404
+  globalThis.location ??= { origin: "http://relay.test" };
+  const svc = new McpService({ viewer: ctx.viewer, settings: { mcpToken: "jmv_" + "c".repeat(40) }, saveSettings() {} });
+  const put = svc.files.put(Uint8Array.from([1, 2, 3]), "audio/wav", "x.wav");
+  const got = await svc.handle({ kind: "file", file: put.url.split("/").at(-1) });
+  assert.deepEqual([got.status, got.contentType, [...got.bytes]], [200, "audio/wav", [1, 2, 3]]);
+  assert.equal((await svc.handle({ kind: "file", file: "f".repeat(48) })).status, 404);
 });

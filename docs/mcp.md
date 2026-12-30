@@ -4,7 +4,8 @@ The multiviewer has a [Model Context Protocol](https://modelcontextprotocol.io)
 server. An AI agent such as Claude connects to it and acts as the Second Life
 accounts logged in to the multiviewer: it looks round them, takes pictures
 with the 3D view, chats, sends IMs, teleports, answers dialogs and offers, and
-uploads textures, meshes, animations and sounds, and puts textures on prims.
+uploads textures, meshes, animations and sounds, makes artificial speech, and
+puts textures on prims.
 
 It uses the
 same protocol and transport, a token as a Bearer header, upload URLs that
@@ -152,6 +153,7 @@ Without a token, `GET /mcp` describes the service.
 | `experience_permission` | The avatar's own choice about an experience: allow, block or forget. |
 | `experience_region` | The experiences the region's estate allows, blocks and trusts; an estate owner or manager adds to and removes from them. |
 | `upload_begin`, `upload_status`, `upload_inline` | Texture, mesh, animation and sound uploads (`type`, §5). |
+| `speech_create` | A text spoken by one of xAI's Grok voices, uploaded as a sound (§5, Speech). Needs an xAI API key in the multiviewer. Without `text`: the voices, actions and settings. |
 
 Every tool that acts takes `account`, a name or id from `viewer_info`. With
 one account with MCP on it can be left out.
@@ -261,6 +263,67 @@ The result has the sound's `assetId` and `itemId`, its length, and what the
 file was (`original`). A script plays it by asset id (`llPlaySound`,
 `llTriggerSound`, `llLoopSound`), or by name once the item is in the prim.
 
+### Speech
+
+`speech_create` has a text spoken by one of xAI's Grok voices and uploads the
+result as a sound, as above. It makes speech the way the Artificial Voice of
+JitterOn Mix does, with the same settings and the same reading of the text.
+
+**It needs an xAI API key in the multiviewer**: the account's own AI key
+(*AI chat → AI key*), or else the default key in the shared AI settings (see
+[ai-chat.md](ai-chat.md)). Without a key the tool is refused, and an agent
+cannot supply one. xAI charges the key for what is spoken, and the text is
+sent to xAI. The desktop app calls xAI itself; in a browser the call goes
+through the relay's `/api/ai/tts`.
+
+| Argument | |
+| --- | --- |
+| `text` | What to say, at most 6000 characters. Left out: whether there is a key, and the voices, actions and settings there are. |
+| `name` | The sound's name in the inventory (default *Speech*). |
+| `voice` | A voice's id (default `eve`). |
+| `rate` | Percent faster or slower: −30 to 50. |
+| `pitch` | Semitones higher or lower: −4 to 4. Grok cannot change the pitch: its sound is played faster or slower, and asked for at a speed that makes up for it. |
+| `mood` | 0 sad, 0.5 neutral, 1 happy. It sets the speed a little; with `natural`, a sad voice also speaks softly, and slowly when very sad. |
+| `natural` | Pauses at `...` and at dashes, and the mood's tone. Default true. |
+| `pace` | `steady`; `slowFaster` or `fastSlower` switch between two speeds at every `...` in the text. |
+| `kind` | `say` (default): a line to say, where `*laughs*` and "haha" are actions. `read`: part of a longer text, where asterisks are emphasis. |
+| `preview` | Only shows what would be sent to the voice; nothing is spoken or charged. |
+| `split` | Upload speech longer than 30 seconds as several sounds. |
+| `output` | `sound` (default): upload it. `file` or `inline`: give the speech back to the agent instead (below). |
+| `folder`, `description` | As for a sound upload. |
+
+- **Actions** in the text are acted out, not read out: sounds at one place
+  (`[laugh]`, `[sigh]`, `[pause]`, …) and ways to speak some words
+  (`<whisper>…</whisper>`, `<loud>…</loud>`, …), 26 in all. They can be
+  written in words: `(laughs)`, `*sighs*`, `(whispering) come here`.
+- What is only seen (`*smiles*`), Markdown, web addresses and emoji are left
+  out; all other words stay.
+- A Second Life sound holds 30 seconds. Longer speech is refused, with
+  nothing uploaded, unless `split` is true: then it is cut where it is
+  quietest (between words) into sounds of at most 30 seconds, each at the
+  upload fee. The viewer keeps the last few speeches, so asking again for the
+  same one, to split it, does not have it spoken (and charged by xAI) again.
+
+The result has what was sent to the voice (`sent`), the length, and for each
+sound its `assetId`, `itemId`, length and fee.
+
+**Getting the speech back.** An agent that wants to mix or edit the speech
+before it becomes a sound (music under it, several voices in one sound) asks
+for it with `output`, and uploads what it made as any other sound:
+
+- `output: "file"` gives a URL to GET a WAV file from (one channel, 44.1 kHz,
+  16 bit): `…/mcp/file/<route>/<id>`, good for 30 minutes. Like an upload URL
+  it needs no token: its random id is its permission. The page keeps the
+  newest 12 files.
+- `output: "inline"` gives the speech in the result as base64 of an Ogg Vorbis
+  file (one channel, 44.1 kHz, which `upload_inline` sends up untouched), for
+  agents that cannot make HTTP requests. At most 60 seconds: it is about
+  10 KB of base64 a second.
+
+Nothing is uploaded and no L$ are spent, so the speech can be longer than a
+sound holds and the account need not be logged in. xAI charges for the
+speech all the same.
+
 ### Animations
 
 `upload_begin` or `upload_inline` with `type: "animation"` takes a BVH
@@ -330,6 +393,9 @@ the desktop app only carry requests to it and its answers back.
 | glTF → mesh asset | `client/src/mcp/mesh.js` |
 | BVH → animation, `.anim` checks | `client/src/mcp/anim.js` |
 | Audio → Ogg Vorbis | `client/src/mcp/sound.js` |
+| Speech: settings, Grok's voices, putting the sound together | `client/src/mcp/speech.js` |
+| Speech: the text made fit to be spoken, and the actions | `client/src/mcp/speech-text.js` |
+| Files handed to an agent | `client/src/mcp/files.js` |
 | Pictures → JPEG 2000 | `client/src/mcp/j2k.js` |
 | The page's side: token, connection, answering | `client/src/mcp/bridge.js` |
 | The relay's side | `server/mcp.js` |
@@ -375,6 +441,7 @@ protocol, the tools and the relay.
 | Meshes | 8 faces, 65535 vertices a face, 64 m a side; any fee unless `options.maxFee` |
 | Animations | 60 seconds; priority 0–6; the hip within 5 m |
 | Sounds | 30 seconds; one channel, 44.1 kHz |
+| Speech | 10 a minute; 6000 characters a speech; needs an xAI API key; given back inline: 60 seconds; a file's URL lasts 30 minutes |
 | A request | 8 MB; an answer within 3 minutes |
 
 ## 8. Security
@@ -409,6 +476,7 @@ protocol, the tools and the relay.
 
 - Editing prim shapes (cuts, hollow, twist).
 - Uploading other assets: textures, meshes, animations and sounds only.
+- Speaking in voice chat: speech is made as sounds, which scripts play.
 - Playing an animation on an account's own avatar: a script in a prim plays it.
 - Rigged meshes (skin weights), a model's own textures, and physics shapes
   other than the bounding box.

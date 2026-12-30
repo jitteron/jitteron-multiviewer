@@ -218,8 +218,8 @@ In the browser, the relay does what a page cannot. Everything else it serves is 
 | `GET /asset/<param>/<id>.bin?src=<origin>` | Assets from a grid's asset CDN: the same URL for everyone, cacheable by browsers and a CDN |
 | `GET /api/asset` | Assets through a session's own capability (bakes, OpenSimulator) |
 | `GET /api/stream` | Parcel music and media streams, with CORS |
-| `POST /mcp`, `PUT /mcp/upload/…`, `WS /ws/mcp` | The MCP interface, carried to the viewer page |
-| `/api/ai/…` | AI chat calls to xAI, for logged-in viewers only |
+| `POST /mcp`, `PUT /mcp/upload/…`, `GET /mcp/file/…`, `WS /ws/mcp` | The MCP interface, carried to the viewer page |
+| `/api/ai/…` | AI chat and speech (MCP `speech_create`) calls to xAI, for logged-in viewers only |
 | `GET /health` | Health check |
 
 ### Environment variables

@@ -1,11 +1,13 @@
 // The AI chat's way to Grok from a browser: xAI's API cannot be called from a web page
 // (CORS), so the page posts here and this forwards the call. It is not an open proxy:
-// only logged-in viewers (a live relay token), only xAI's chat, responses and models
-// endpoints, and only the hosts in AI_PROXY_HOSTS (default api.x.ai). The key travels in
+// only logged-in viewers (a live relay token), only xAI's chat, responses, models and
+// speech (tts: the MCP tool speech_create) endpoints, and only the hosts in
+// AI_PROXY_HOSTS (default api.x.ai). The key travels in
 // the request's Authorization header and is never stored or logged. The desktop app
 // calls xAI directly and never comes here.
 
-const PATHS = new Set(["/chat/completions", "/responses", "/models"]);
+const PATHS = new Set(["/chat/completions", "/responses", "/models", "/tts", "/tts/voices"]);
+const GETS = new Set(["/models", "/tts/voices"]);
 const DEFAULT_BASE = "https://api.x.ai/v1";
 
 export function aiProxyHosts(env = process.env) {
@@ -47,9 +49,10 @@ export function attachAiProxy({ authorize, readBody, hosts = aiProxyHosts(), fet
     const path = url.pathname.slice("/api/ai".length);
     const target = aiTarget(req.headers["x-ai-base"], path, hosts);
     if (target.error) return send(400, { error: { message: target.error } }), true;
-    const method = path === "/models" ? "GET" : "POST";
+    const method = GETS.has(path) ? "GET" : "POST";
     if (req.method !== method) return send(405, { error: { message: `${path} takes ${method}` } }), true;
-    const headers = { Accept: "application/json" };
+    // (speech comes back as sound)
+    const headers = path === "/tts" ? {} : { Accept: "application/json" };
     if (req.headers.authorization) headers.Authorization = req.headers.authorization;
     if (req.headers["x-grok-conv-id"]) headers["x-grok-conv-id"] = String(req.headers["x-grok-conv-id"]).slice(0, 200);
     let body;
@@ -61,9 +64,9 @@ export function attachAiProxy({ authorize, readBody, hosts = aiProxyHosts(), fet
     const timer = setTimeout(() => controller.abort(), timeoutMs);
     try {
       const up = await fetchImpl(target.url, { method, headers, body, signal: controller.signal });
-      const text = await up.text();
+      const answer = path === "/tts" ? Buffer.from(await up.arrayBuffer()) : await up.text();
       res.writeHead(up.status, { "Content-Type": up.headers.get("content-type") || "application/json", "Cache-Control": "no-store" });
-      res.end(text);
+      res.end(answer);
     } catch (e) {
       send(502, { error: { message: controller.signal.aborted ? "AI request timed out" : `AI request failed: ${e.message}` } });
     } finally {

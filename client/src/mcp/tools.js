@@ -4,12 +4,14 @@
 // returns plain data, or { content } when it has pictures. Throwing a
 // ToolError tells the agent what went wrong in words it can act on.
 //
-// The context (bridge.js): { viewer, uploads, limit(what, max, windowMs = a minute), uploadBase }
+// The context (bridge.js): { viewer, uploads, files, limit(what, max, windowMs = a minute), uploadBase }
+//   (tests also give speechOptions: { decode }, in place of the page's MP3 decoder)
 //   viewer.sessions()                every account in the viewer (multi/session.js)
 //   viewer.graphicsSession()         the one with the 3D view, or null
 //   viewer.useGraphics(session)      move the 3D view to it (resolves when it draws)
 //   viewer.capture(session, opts)    a picture from the 3D view -> { base64, width, height, note }
 //   viewer.login(session) / logout(session)
+//   viewer.speechAi(session)        the xAI key speech is made with -> { apiKey ("" without one), baseUrl, fetch }
 import { PCODE_AVATAR, PCODE_PRIM, ownedBy } from "../world/objects.js";
 import { ASSET, itemKind } from "../session/inventory.js";
 import { PRIM_TYPES, PERM_FIELD } from "../session/build.js";
@@ -23,6 +25,13 @@ import { experienceView, MATURITY } from "../session/experiences.js";
 import { makeSlurl, parseSlurl } from "../net/slurl.js";
 import { ShapeTable, SHAPE_GROUPS, SEX_PARAM as SEX_PARAM_ID } from "../avatar/shape.js";
 import { shapeParams, shapeWeights, createShape } from "../session/shape-wearable.js";
+import { SOUND_RATE, MAX_SOUND_SECONDS, encodeVorbis } from "./sound.js";
+import { ACTIONS, KIND } from "./speech-text.js";
+import { SpeechError, DEFAULTS as SPEECH_DEFAULTS, PACES, RATE as SPEECH_RATE, PITCH as SPEECH_PITCH, MAX_TEXT as MAX_SPEECH_TEXT, checkSettings as speechSettings, describe as describeSpeech, spoken, knownVoices, listVoices, createSpeech, cutAtPauses, fadeEdges, toWav } from "./speech.js";
+
+const SPEECH_OUTPUTS = ["sound", "file", "inline"];
+/** The longest speech given back inline: about 10 KB of base64 a second. */
+const MAX_INLINE_SECONDS = 60;
 
 export class ToolError extends Error {}
 const fail = (msg) => {
@@ -2404,6 +2413,131 @@ export const TOOLS = [
       const r = await ctx.uploads.receive(u.id, data);
       if (r.state === "failed") fail(r.error);
       return r;
+    },
+  },
+  // ---- speech --------------------------------------------------------------------
+  {
+    name: "speech_create",
+    title: "Make artificial speech: a text spoken by a Grok voice, as a sound",
+    description: "Speak a text with one of xAI's Grok voices and upload it as a Second Life sound (the account's Sounds folder; the grid's upload fee, as for any sound). It needs an xAI API key in the multiviewer (the account's AI key, or the default one in the shared AI settings), and xAI charges that key for what is spoken; without a key it is refused. Without `text`: whether there is a key, the voices, the actions and the settings.\n" +
+      `How it sounds: voice (default ${SPEECH_DEFAULTS.voice}), rate (percent faster or slower, ${SPEECH_RATE[0]} to ${SPEECH_RATE[1]}), pitch (semitones, ${SPEECH_PITCH[0]} to ${SPEECH_PITCH[1]}), mood (0 sad, 0.5 neutral, 1 happy: sets the speed a little, and soft and slow speech when sad), natural (default true: a pause at "..." and at dashes, and the mood's tone), pace (steady; slowFaster or fastSlower change between two speeds at every "..." in the text).\n` +
+      "Actions in the text are acted out, not read: sounds at one place, such as [laugh], [sigh], [pause], (giggles), *sighs*, haha; and ways to speak what follows, such as <whisper>come here</whisper>, (whispering) come here, [slow], *shouts*. What is only seen (*smiles*, *waves*), Markdown, web addresses and emoji are left out. kind \"read\" is for a longer text read aloud: asterisks are emphasis there, and only actions in [square] and (round) brackets count.\n" +
+      `preview: true only shows what would be sent to the voice; nothing is spoken or charged. A Second Life sound holds ${MAX_SOUND_SECONDS} seconds: longer speech is refused unless split is true, which uploads it as several sounds, cut at pauses, each at the upload fee. The result has each sound's assetId for llPlaySound.\n` +
+      `output: "sound" (default) uploads the speech. "file" uploads nothing and gives the speech back instead, to mix or edit before uploading it yourself (upload_begin with type "sound"): a URL to GET a WAV file from (one channel, 44.1 kHz, 16 bit; good for 30 minutes), of any length. "inline" gives it back in the result as base64 of an Ogg Vorbis file (one channel, 44.1 kHz), for agents that cannot make HTTP requests; at most ${MAX_INLINE_SECONDS} seconds. Neither costs L$ or needs the account logged in; xAI still charges for the speech.`,
+    inputSchema: obj({
+      account: S.account,
+      text: { type: "string", description: `What to say, at most ${MAX_SPEECH_TEXT} characters. Left out: the voices, actions and settings there are.` },
+      name: { type: "string", description: "The sound's name in the inventory (default: Speech)." },
+      voice: { type: "string", description: `A voice's id (default ${SPEECH_DEFAULTS.voice}).` },
+      rate: { type: "number", description: `Percent faster (below 0: slower), ${SPEECH_RATE[0]} to ${SPEECH_RATE[1]}. Default 0.` },
+      pitch: { type: "number", description: `Semitones higher (below 0: lower), ${SPEECH_PITCH[0]} to ${SPEECH_PITCH[1]}. Default 0.` },
+      mood: { type: "number", description: "0 (sad) to 1 (happy). Default 0.5, neutral." },
+      natural: { type: "boolean", description: "Natural pauses and the mood's tone. Default true." },
+      pace: { type: "string", enum: Object.keys(PACES), description: "Variable speed: every \"...\" in the text switches between two speeds. Default steady." },
+      kind: { type: "string", enum: Object.values(KIND), description: "say (default): a line to say. read: part of a longer text." },
+      preview: { type: "boolean", description: "Only show what would be sent to the voice." },
+      split: { type: "boolean", description: `Upload speech longer than ${MAX_SOUND_SECONDS} seconds as several sounds.` },
+      output: { type: "string", enum: SPEECH_OUTPUTS, description: "sound (default): upload it. file: a URL to fetch it from as WAV, nothing uploaded. inline: base64 Ogg Vorbis in the result, nothing uploaded." },
+      folder: { type: "string", description: "An inventory folder path (default Sounds)." },
+      description: { type: "string" },
+    }),
+    async run(a, ctx) {
+      const listing = a.text === undefined || a.text === null;
+      const output = a.output || "sound";
+      if (!SPEECH_OUTPUTS.includes(output)) fail(`output is one of: ${SPEECH_OUTPUTS.join(", ")}.`);
+      const s = sessionOf(ctx, a, { online: !listing && !a.preview && output === "sound" });
+      const speech = async (fn) => {
+        try {
+          return await fn();
+        } catch (e) {
+          if (e instanceof SpeechError) fail(e.message);
+          throw e;
+        }
+      };
+      const settings = await speech(() => speechSettings(a));
+      const ai = (await ctx.viewer.speechAi?.(s)) || { apiKey: "" };
+      const noKey = `There is no xAI API key for ${accountName(s)}: the user enters one in the multiviewer (AI chat → AI key for this account, or the default key in the shared AI settings). Speech cannot be made without it.`;
+      if (listing) {
+        let voices = knownVoices(), note = ai.apiKey ? null : noKey;
+        if (ai.apiKey) {
+          if (!ctx.limit("speech-voices", 20)) fail("At most 20 lists of voices a minute.");
+          try {
+            voices = await listVoices(ai);
+          } catch (e) {
+            if (!(e instanceof SpeechError)) throw e;
+            note = `The voices could not be asked for (${e.message}); these are the ones known.`;
+          }
+        }
+        return {
+          account: accountName(s), key: !!ai.apiKey, ...(note ? { note } : {}),
+          voices,
+          settings: {
+            voice: `a voice's id (default ${SPEECH_DEFAULTS.voice})`,
+            rate: `${SPEECH_RATE[0]} to ${SPEECH_RATE[1]} percent (default 0)`,
+            pitch: `${SPEECH_PITCH[0]} to ${SPEECH_PITCH[1]} semitones (default 0)`,
+            mood: "0 sad, 0.5 neutral (default), 1 happy",
+            natural: "pauses at ... and dashes, soft and slow when sad (default true)",
+            pace: Object.fromEntries(Object.entries(PACES).map(([k, p]) => [k, p.name])),
+          },
+          actions: ACTIONS.map((x) => ({ write: x.style ? `<${x.tag}>words</${x.tag}>` : `[${x.tag}]`, name: x.name, group: x.group })),
+          writing: "An action can also be written in words: (laughs), *sighs*, (whispering) come here. A way of speaking asked for in words is for what follows it, up to the next one or the end of the line.",
+        };
+      }
+      const text = String(a.text);
+      if (text.length > MAX_SPEECH_TEXT) fail(`The text is ${text.length} characters; at most ${MAX_SPEECH_TEXT} for one speech. Make it in parts.`);
+      const parts = spoken(text, settings, a.kind || KIND.say);
+      if (!parts.length) fail("There is nothing to speak in this text.");
+      const how = describeSpeech(settings);
+      if (a.preview) return { preview: true, account: accountName(s), key: !!ai.apiKey, speech: how, sent: parts, next: "Nothing was spoken or charged. Call again without preview to make it." };
+      if (!ai.apiKey) fail(noKey);
+      if (!ctx.limit("speech", 10)) fail("At most 10 speeches a minute.");
+      const pcm = await speech(() => createSpeech(parts, settings, ai, ctx.speechOptions));
+      const seconds = r2(pcm.length / SOUND_RATE);
+      const given = { account: accountName(s), speech: how, sent: parts, seconds };
+      const upload = `Nothing was uploaded. To make it a Second Life sound, upload a file of at most ${MAX_SOUND_SECONDS} seconds`;
+      if (output === "file") {
+        if (!ctx.files) fail("This viewer cannot hand out files: use output inline.");
+        const base = (String(a.name || "").trim() || "Speech").replace(/[^\p{L}\p{N} _.-]+/gu, "").trim().slice(0, 60) || "Speech";
+        const f = ctx.files.put(toWav(pcm), "audio/wav", `${base}.wav`);
+        note(s, `made speech for the agent to fetch ("${base}", ${seconds} s, ${how})`);
+        return {
+          ...given,
+          file: { url: f.url, method: "GET", name: f.name, format: "WAV, one channel, 44.1 kHz, 16 bit", bytes: f.bytes, expiresInSeconds: f.expiresIn },
+          how: `curl -sS -o "${f.name}" "${f.url}"   (any HTTP client: GET; no headers needed).`,
+          next: `${upload} with upload_begin {"name": "…", "type": "sound"} and PUT.`,
+        };
+      }
+      if (output === "inline") {
+        if (seconds > MAX_INLINE_SECONDS) fail(`The speech is ${seconds} seconds long; at most ${MAX_INLINE_SECONDS} can be given inline. Use output file (asking again for the same speech does not have it spoken again), or make it in parts.`);
+        const ogg = await encodeVorbis(pcm);
+        note(s, `made speech for the agent (${seconds} s, ${how})`);
+        return {
+          ...given,
+          format: "Ogg Vorbis, one channel, 44.1 kHz", bytes: ogg.length,
+          base64: btoa(Array.from(ogg, (c) => String.fromCharCode(c)).join("")),
+          next: `${upload} with upload_inline {"name": "…", "type": "sound", "base64": "…"}; this file as it is goes up untouched.`,
+        };
+      }
+      const cuts = seconds > MAX_SOUND_SECONDS ? cutAtPauses(pcm, MAX_SOUND_SECONDS).map((p) => fadeEdges(p)) : [pcm];
+      const price = await ctx.uploads.price(s, "sound").catch(() => null);
+      const cost = price === null ? "the upload fee for each" : `L$${price} each, L$${price * cuts.length} in all`;
+      if (cuts.length > 1 && !a.split) fail(`The speech is ${seconds} seconds long and a Second Life sound holds at most ${MAX_SOUND_SECONDS}. Nothing was uploaded. Pass split: true to upload it as ${cuts.length} sounds (${cost}), or shorten the text. Asking again for the same speech does not have it spoken again.`);
+      if (price > 0 && s.balance !== null && s.balance < price * cuts.length) fail(`The upload costs ${cost.replace(/^.*, /, "")} and ${accountName(s)} has L$${s.balance}. Nothing was uploaded.`);
+      const base = String(a.name || "").trim() || "Speech";
+      const options = { ...(a.folder ? { folder: a.folder } : {}), description: a.description || `Speech (${how}) made by an AI agent (Jitteron Multiviewer)` };
+      const sounds = [];
+      for (const [i, part] of cuts.entries()) {
+        const u = await ctx.uploads.begin(s, cuts.length > 1 ? `${base.slice(0, 59)} ${i + 1}` : base, options, "sound");
+        const r = await ctx.uploads.receive(u.id, toWav(part));
+        if (r.state === "failed") fail(`${r.error}${sounds.length ? ` Uploaded before it failed: ${sounds.map((x) => `${x.name} (${x.assetId})`).join(", ")}.` : ""}`);
+        sounds.push({ name: r.name, assetId: r.result.assetId, ...(r.result.itemId ? { itemId: r.result.itemId } : {}), seconds: r.result.duration, fee: r.result.fee });
+      }
+      return {
+        ...given, sounds,
+        use: sounds.length > 1
+          ? `The speech is ${sounds.length} sounds, in order. A script plays them one after the other: llSetSoundQueueing(TRUE) makes a sound wait for the one playing, and each sound's seconds tell when to start the next (llPlaySound("<assetId>", 1.0) from a timer).`
+          : `A script plays it: llPlaySound("${sounds[0].assetId}", 1.0) (or llTriggerSound) in a prim with object_script; or put the item in the prim with object_content_add and play it by name.`,
+      };
     },
   },
 ];

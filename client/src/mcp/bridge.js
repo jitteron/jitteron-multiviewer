@@ -4,6 +4,7 @@
 //
 //   in a browser    the relay server: the page holds a WebSocket to /ws/mcp and
 //                   registers its token; agents POST to <relay>/mcp (server/mcp.js)
+//                   (and PUT uploads to, and GET files from, URLs under it)
 //   desktop app     the app listens on 127.0.0.1:<port> and passes requests in
 //                   as "mcp-request" events; the page answers with mcp_reply
 //                   (src-tauri/src/mcp.rs)
@@ -13,6 +14,7 @@
 import { IS_TAURI, invoke } from "../net/platform.js";
 import { handleBody } from "./rpc.js";
 import { Uploads, UploadError } from "./uploads.js";
+import { Files } from "./files.js";
 
 export const DEFAULT_PORT = 8082;
 
@@ -25,6 +27,19 @@ export function newToken() {
 export async function routeOf(token) {
   const h = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`route:${token}`)));
   return [...h].map((x) => x.toString(16).padStart(2, "0")).join("").slice(0, 32);
+}
+
+function bytesToB64(b) {
+  let s = "";
+  for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+
+/** A request from the relay or the desktop app, as handle() takes it. */
+function requestOf(m) {
+  if (m.kind === "upload") return { kind: "upload", upload: m.upload, data: b64ToBytes(m.data64) };
+  if (m.kind === "file") return { kind: "file", file: m.file };
+  return { kind: "rpc", body: m.body };
 }
 
 function b64ToBytes(s) {
@@ -57,6 +72,7 @@ export class McpService {
     this.lastCall = null; // { tool, at }
     this.counts = new Map();
     this.uploads = new Uploads({ base: () => `${this.baseUrl()}/upload/${this.route}` });
+    this.files = new Files({ base: () => `${this.baseUrl()}/file/${this.route}` });
     if (!settings.mcpToken) {
       settings.mcpToken = newToken();
       saveSettings();
@@ -152,8 +168,9 @@ export class McpService {
         return this.setState("error", "The multiviewer was opened again in another tab or window, which answers agents now.");
       }
       if (m.type !== "req") return;
-      const r = await this.handle(m.kind === "upload" ? { kind: "upload", upload: m.upload, data: b64ToBytes(m.data64) } : { kind: "rpc", body: m.body });
-      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "res", id: m.id, ...r }));
+      const { bytes, ...r } = await this.handle(requestOf(m));
+      // (a file goes as base64: the messages are JSON)
+      if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "res", id: m.id, ...r, ...(bytes ? { body64: bytesToB64(bytes) } : {}) }));
     };
     ws.onclose = (ev) => {
       if (this.ws !== ws) return;
@@ -171,8 +188,8 @@ export class McpService {
       this.unlisten?.();
       this.unlisten = await listen("mcp-request", async (ev) => {
         const m = ev.payload || {};
-        const r = await this.handle(m.kind === "upload" ? { kind: "upload", upload: m.upload, data: b64ToBytes(m.data64) } : { kind: "rpc", body: m.body });
-        const body = new TextEncoder().encode(r.body || "");
+        const r = await this.handle(requestOf(m));
+        const body = r.bytes || new TextEncoder().encode(r.body || "");
         invoke("mcp_reply", body, { headers: { "x-mcp-id": String(m.id), "x-mcp-status": String(r.status), "x-mcp-type": r.contentType || "application/json" } }).catch((e) => console.warn("[mcp] reply", e));
       });
       await invoke("mcp_start", { token: this.token, port: this.port, route: this.route });
@@ -196,7 +213,7 @@ export class McpService {
     };
   }
 
-  /** One request -> { status, contentType, body } */
+  /** One request -> { status, contentType, body }, or with `bytes` in place of the body for a file */
   async handle(req) {
     this.served++;
     try {
@@ -209,7 +226,11 @@ export class McpService {
           throw e;
         }
       }
-      const ctx = { viewer: this.viewer, uploads: this.uploads, limit: this.limiter() };
+      if (req.kind === "file") {
+        const f = this.files.get(req.file);
+        return f ? { status: 200, contentType: f.type, bytes: f.bytes } : json(404, { ok: false, error: "There is no such file, or it has lapsed (they last 30 minutes): make it again." });
+      }
+      const ctx = { viewer: this.viewer, uploads: this.uploads, files: this.files, limit: this.limiter() };
       try {
         const m = JSON.parse(req.body);
         const one = Array.isArray(m) ? m[0] : m;

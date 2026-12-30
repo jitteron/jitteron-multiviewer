@@ -154,8 +154,10 @@ Exactly as AIChat:
 - **Browser**: xAI's API cannot be called from a web page (CORS), so the page posts to the
   relay's `/api/ai/chat/completions`, `/api/ai/responses` or `/api/ai/models`, which forwards
   the call with your key ([`server/ai-proxy.js`](../server/ai-proxy.js)). It only serves pages
-  with a logged-in account (a live relay token), only those three endpoints, and only HTTPS
-  hosts in `AI_PROXY_HOSTS` (default `api.x.ai`). It neither stores nor logs keys or chat.
+  with a logged-in account (a live relay token), only those three endpoints and the two for
+  speech (`/api/ai/tts` and `/api/ai/tts/voices`, for the MCP tool `speech_create`:
+  [mcp.md](mcp.md)), and only HTTPS hosts in `AI_PROXY_HOSTS` (default `api.x.ai`). It
+  neither stores nor logs keys, chat or speech.
   The AI only runs while its account is online, so there is always a token.
 
 ## Code

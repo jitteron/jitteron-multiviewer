@@ -92,7 +92,7 @@ const relayToken = () => [...sessions.values()].map((s) => s.agent?.login?.relay
 const aiFetch = IS_TAURI
   ? (url, init) => nativeFetch(url, init)
   : (url, init) => {
-      const path = ["/chat/completions", "/responses", "/models"].find((p) => url.endsWith(p)) || "/";
+      const path = ["/chat/completions", "/responses", "/models", "/tts/voices", "/tts"].find((p) => url.endsWith(p)) || "/";
       return fetch(`/api/ai${path}`, { ...init, headers: { ...init.headers, "X-AI-Base": url.slice(0, url.length - path.length), "X-Relay-Token": relayToken() } });
     };
 const ai = new AiService({ settings, saveSettings, store: defaultStore(), fetch: aiFetch, isOwnAccount: host.isOwnAccount });
@@ -727,10 +727,19 @@ function renderGroups() {
   }, s.online ? "No groups yet" : "Offline");
   $("groups-count").textContent = s.online ? `${groups.length} group${groups.length === 1 ? "" : "s"}` : "";
 }
+// Only a pick from the open list changes the group. With the list closed, arrow
+// keys and typed letters change a focused <select> at once (walking with the
+// arrow keys after touching it did): those changes are undone, not sent.
+let groupKey = { key: "", at: 0 };
+$("active-group").addEventListener("keydown", (e) => (groupKey = { key: e.key, at: performance.now() }));
+$("active-group").addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
 $("active-group").onchange = () => {
+  const sel = $("active-group");
   const s = focused();
-  if (!s?.online) return;
-  s.agent.groupMgr.activate($("active-group").value);
+  const typed = performance.now() - groupKey.at < 250 && groupKey.key !== "Enter" && groupKey.key !== " ";
+  sel.blur(); // so later key presses do not land on it
+  if (!s?.online || typed) return renderGroups();
+  s.agent.groupMgr.activate(sel.value);
 };
 $("groups-find").onclick = () => {
   const s = focused();
@@ -1631,6 +1640,13 @@ const mcpViewer = {
   renderState: (s) => (graphics.session === s && graphics.world ? { ...graphics.renderState(), scene: graphics.world.sceneDetail() } : null),
   login: (s) => loginSession(s),
   logout: (s) => s.logout(),
+  // the xAI key speech is made with: the account's own AI key, else the default one
+  async speechAi(s) {
+    const chat = ai.chatFor(s);
+    await chat.ready;
+    const { apiKey, baseUrl } = ai.aiFor(chat.chat);
+    return { apiKey, baseUrl, fetch: aiFetch };
+  },
 };
 const mcp = new McpService({ viewer: mcpViewer, settings, saveSettings, onChange: () => !$("settings-dialog").hidden && $("settings-dialog").open && renderMcp() });
 

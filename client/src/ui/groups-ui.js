@@ -231,7 +231,8 @@ export class GroupUI {
       actions.append(
         button("Group chat", () => this.chat.openGroupChat(id, p?.name || this.name)),
         button(active ? "Active group ✓" : "Make active", () => {
-          this.groups.activate(active ? NULL_UUID : id);
+          // as it is now, not as it was when this was drawn
+          this.groups.activate(this.agent.activeGroup?.id === id ? NULL_UUID : id);
           setTimeout(() => this.renderHead(), 800);
         }, { className: active ? "active" : "", title: "The active group's title shows over your head, and new objects are set to it" }),
         button("Leave group", () => this.leave(), { className: "danger" }),

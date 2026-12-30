@@ -86,6 +86,7 @@ The multiviewer is a [Model Context Protocol](https://modelcontextprotocol.io) s
 - **See:** people and objects nearby, the details of any object, and pictures taken with the 3D view.
 - **Act:** chat, send IMs, teleport, sit and stand, touch objects, and answer dialogs and offers.
 - **Build:** create, move, link and texture prims, upload textures, meshes (glTF), animations (BVH or .anim) and sounds (WAV, Ogg, MP3), manage their contents, and write LSL scripts.
+- **Speak:** have a text spoken by one of xAI's Grok voices, with laughs, whispers and a rate, pitch and mood of your choosing, and uploaded as a sound. This works only with an xAI API key entered in the multiviewer (the same key as for AI chat); xAI charges for it.
 
 New to it? [Setting up VS Code with Claude](docs/guides/vscode-claude.pdf) (PDF) walks through it step by step; it is also linked from **Settings → AI agents**.
 
