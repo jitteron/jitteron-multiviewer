@@ -121,6 +121,9 @@ Without a token, `GET /mcp` describes the service.
 | `account_login`, `account_logout` | Log an account in (with its remembered password) or out. |
 | `avatar_shape` | An avatar's body parameters as the grid sent them: the shape sliders per group (body, head, eyes, ears, nose, mouth, chin, torso, legs) with their 0–100 values, sex and hover height; `all` adds the other transmitted parameters (skin, hair, physics, clothing). The account itself or someone in view. |
 | `shape_create` | A new shape in the account's Body Parts from slider values 0–100 (what `avatar_shape` returns, or `{ "Height": 60 }`); sliders not given come from the shape worn now or from the defaults; optionally worn at once. At most 10 a minute. |
+| `tattoo_get` | A tattoo of the account's inventory: its textures for the head, the upper body and the lower body, its tint and whether it is worn. Without `item`: the tattoos worn now. |
+| `tattoo_create` | A new tattoo in the account's Clothing from texture asset ids (`head`, `upper`, `lower`) and a tint (`color`); optionally worn at once, over the other tattoos or instead of them. |
+| `tattoo_edit` | Change a tattoo the account may modify: a part's texture (`"none"` empties it), the tint, the name and description; `wear` true or false puts it on or takes it off. A worn tattoo is rebaked. |
 | `region_info` | The whole region an account is in: its name and place on the grid, everyone in it with the parcel each is on, and every parcel: name, description, area, owner, prims, what is allowed there, sale price, landing point, bounds. |
 | `scene` | Avatars and objects round an account or a place: ids, positions, sizes, owners, hover text. |
 | `object_get` | One object: name, description, owner, creator, permissions, its prims and their faces' textures. |
@@ -371,6 +374,38 @@ settings. A script in a prim plays it on an avatar that grants
 
 Uploads are kept in the page while it is open; `upload_status` lists them.
 
+### Tattoos
+
+A tattoo is a clothing layer of the system body. It holds one texture for
+each of the head, the upper body and the lower body, and a tint. What a
+desktop viewer does with New Clothes → New Tattoo, a texture dropped on a
+slot, Save and Wear, an agent does with three tools:
+
+1. It uploads the picture as a texture (above). A tattoo texture follows the
+   body's UV layout for its part and is transparent where the skin shows.
+2. `tattoo_create` with `lower` (or `head`, `upper`) set to the texture's
+   asset id makes the tattoo in **Clothing**; `wear: true` puts it on.
+3. `tattoo_edit` changes it later: another texture, `"none"` for an empty
+   part, a tint, a new name; `wear: false` takes it off.
+
+| Argument | What it is |
+| --- | --- |
+| `head`, `upper`, `lower` | A texture asset id, or the id of a texture item in the inventory; `"none"` empties the part. |
+| `color` | The tint `[r, g, b]`, 0..1. White leaves the textures as they are. |
+| `wear` | `true` puts the tattoo on, `false` (`tattoo_edit`) takes it off. |
+| `replace` | With `wear: true`: take off the other tattoos worn. Without it the tattoo is added over them. |
+
+The tattoo is saved as the desktop viewer saves a wearable: its text is
+uploaded as a clothing asset (free of charge) and the inventory item is
+pointed at it ([`session/tattoo.js`](../client/src/session/tattoo.js)). When
+a worn tattoo changes, the page makes its link in the Current Outfit folder
+anew and asks the grid to bake the avatar again; the new look comes some
+seconds later. Mesh bodies show tattoos only when they use Bakes on Mesh.
+
+`tattoo_edit` needs modify permission on the tattoo. `tattoo_get` does not
+give the texture ids of a tattoo the account did not make and has not full
+permissions on. Wearing and taking off follow RLV restrictions.
+
 ## 6. How it is built
 
 ```
@@ -441,6 +476,7 @@ protocol, the tools and the relay.
 | Meshes | 8 faces, 65535 vertices a face, 64 m a side; any fee unless `options.maxFee` |
 | Animations | 60 seconds; priority 0–6; the hip within 5 m |
 | Sounds | 30 seconds; one channel, 44.1 kHz |
+| Tattoos | 20 saves a minute |
 | Speech | 10 a minute; 6000 characters a speech; needs an xAI API key; given back inline: 60 seconds; a file's URL lasts 30 minutes |
 | A request | 8 MB; an answer within 3 minutes |
 

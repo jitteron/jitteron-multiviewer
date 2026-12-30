@@ -17,12 +17,12 @@ export const ATTACH_POINT_NAMES = {
 // ---------------------------------------------------------------------------
 // LL wearable asset text ("LLWearable version 22")
 // ---------------------------------------------------------------------------
-/** Parse a wearable asset: { version, name, type, params: Map<id, value>, textures: Map<te, uuid> }. */
+/** Parse a wearable asset: { version, name, description, type, params: Map<id, value>, textures: Map<te, uuid> }. */
 export function parseWearable(text) {
   const lines = String(text).replace(/\r\n?/g, "\n").split("\n");
   const m = /^LLWearable version (\d+)/.exec(lines[0] || "");
   if (!m) throw new Error("Not a wearable asset");
-  const w = { version: Number(m[1]), name: lines[1] ?? "", type: -1, params: new Map(), textures: new Map() };
+  const w = { version: Number(m[1]), name: lines[1] ?? "", description: /^\s*permissions\b/.test(lines[2] ?? "") ? "" : (lines[2] ?? ""), type: -1, params: new Map(), textures: new Map() };
   let depth = 0;
   for (let i = 2; i < lines.length; i++) {
     const t = lines[i].trim();
@@ -46,6 +46,28 @@ export function parseWearable(text) {
     }
   }
   return w;
+}
+
+/** A parameter's weight as the wearable text holds it: short, without a needless exponent. */
+const weight = (v) => String(Math.round(v * 1000) / 1000);
+
+/**
+ * The text of a wearable asset, as the desktop viewer saves one: name,
+ * description, the permissions block (the item's own permissions are what
+ * counts; these are the viewer's for a new wearable), the wearable type and
+ * its parameters and textures (Maps, written in id order).
+ */
+export function wearableText({ name, description = "", type, params = new Map(), textures = new Map() }) {
+  const clean = (s) => String(s ?? "").replace(/[\r\n|]+/g, " ").trim();
+  const byId = (m) => [...m].sort((a, b) => a[0] - b[0]);
+  return [
+    "LLWearable version 22", clean(name), clean(description), "\tpermissions 0", "\t{",
+    "\t\tbase_mask\t7fffffff", "\t\towner_mask\t7fffffff", "\t\tgroup_mask\t00000000", "\t\teveryone_mask\t00000000", "\t\tnext_owner_mask\t7fffffff",
+    `\t\tcreator_id\t${NULL_UUID}`, `\t\towner_id\t${NULL_UUID}`, `\t\tlast_owner_id\t${NULL_UUID}`, `\t\tgroup_id\t${NULL_UUID}`, "\t}",
+    "\tsale_info\t0", "\t{", "\t\tsale_type\tnot", "\t\tsale_price\t10", "\t}",
+    `type ${type}`, `parameters ${params.size}`, ...byId(params).map(([id, w]) => `${id} ${weight(w)}`),
+    `textures ${textures.size}`, ...byId(textures).map(([te, id]) => `${te} ${lc(id)}`), "",
+  ].join("\n");
 }
 
 // ---------------------------------------------------------------------------

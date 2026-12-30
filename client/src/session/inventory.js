@@ -897,7 +897,7 @@ export class Inventory {
    * A new item (CreateInventoryItem), as the inventory's "New script" /
    * "New notecard" make one; resolves to the item when the grid has made it.
    */
-  createItem({ folder, type, invType, name, description = "", nextOwnerMask = 0x82000 /* move + transfer */, transactionId = NULL_UUID }, timeout = 20000) {
+  createItem({ folder, type, invType, name, description = "", nextOwnerMask = 0x82000 /* move + transfer */, transactionId = NULL_UUID, wearableType = 0 }, timeout = 20000) {
     const cb = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 1) || 1;
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => {
@@ -912,9 +912,66 @@ export class Inventory {
       });
       this.send("CreateInventoryItem", {
         AgentData: this.ad(),
-        InventoryBlock: { CallbackID: cb, FolderID: folder, TransactionID: transactionId, NextOwnerMask: nextOwnerMask >>> 0, Type: type, InvType: invType, WearableType: 0, Name: stringToBytes(name), Description: stringToBytes(description) },
+        InventoryBlock: { CallbackID: cb, FolderID: folder, TransactionID: transactionId, NextOwnerMask: nextOwnerMask >>> 0, Type: type, InvType: invType, WearableType: wearableType, Name: stringToBytes(name), Description: stringToBytes(description) },
       });
     });
+  }
+
+  /**
+   * Save an item (UpdateInventoryItem): a new name or description, and with
+   * `transactionId` the asset uploaded under it, which is how the desktop
+   * viewer saves an edited wearable (`assetId`: that upload's asset id, kept
+   * here at once). Resolves to the item when the grid answers, or after
+   * `timeout` either way: not every grid answers.
+   */
+  updateItem(raw, { name, description, transactionId = NULL_UUID, assetId } = {}, timeout = 5000) {
+    const it = this.items.get(raw.id) || raw;
+    if (!(it.ownerMask & PERM_MODIFY)) throw new Error("You can't change a no-modify item");
+    if (name !== undefined) it.name = name;
+    if (description !== undefined) it.desc = description;
+    const cb = (crypto.getRandomValues(new Uint32Array(1))[0] >>> 1) || 1;
+    const done = new Promise((resolve) => {
+      const t = setTimeout(() => {
+        off();
+        resolve(it);
+      }, timeout);
+      t.unref?.();
+      const off = this.agent.on?.("inventory-item", (x, info) => {
+        if (info?.callbackId !== cb) return;
+        clearTimeout(t);
+        off();
+        resolve(x || it);
+      }) || (() => {});
+    });
+    this.send("UpdateInventoryItem", {
+      AgentData: { ...this.ad(), TransactionID: transactionId },
+      InventoryData: [{
+        ItemID: it.id, FolderID: it.parent, CallbackID: cb, CreatorID: it.creator, OwnerID: it.owner, GroupID: it.group,
+        BaseMask: it.baseMask, OwnerMask: it.ownerMask, GroupMask: it.groupMask, EveryoneMask: it.everyoneMask, NextOwnerMask: it.nextOwnerMask,
+        GroupOwned: it.groupOwned, TransactionID: transactionId, Type: it.type, InvType: it.invType, Flags: it.flags,
+        SaleType: it.saleType, SalePrice: it.salePrice, Name: stringToBytes(it.name), Description: stringToBytes(it.desc || ""), CreationDate: it.created, CRC: 0,
+      }],
+    });
+    if (assetId) it.assetId = assetId;
+    this.changed();
+    return done;
+  }
+
+  /**
+   * After a worn wearable was saved: make its Current Outfit link anew and
+   * rebake. A new link gives the folder a new version, which is how the bake
+   * service learns that the outfit changed (the desktop viewer does the same).
+   * False when the item is not worn.
+   */
+  async rewear(raw) {
+    const it = this.resolve(raw);
+    await this.ensureCof();
+    const old = this.cofLinksTo((l) => l.assetId === it.id).map((l) => l.id);
+    if (!old.length) return false;
+    this.linkToCof(it);
+    this.removeItems(old);
+    await this.rebake({ want: [it.id], gone: old });
+    return true;
   }
 
   /** Accept or decline an inventory offer from an avatar (dialog 4) or object (dialog 9). */

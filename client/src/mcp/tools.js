@@ -13,7 +13,7 @@
 //   viewer.login(session) / logout(session)
 //   viewer.speechAi(session)        the xAI key speech is made with -> { apiKey ("" without one), baseUrl, fetch }
 import { PCODE_AVATAR, PCODE_PRIM, ownedBy } from "../world/objects.js";
-import { ASSET, itemKind } from "../session/inventory.js";
+import { ASSET, itemKind, WEARABLE_NAMES } from "../session/inventory.js";
 import { PRIM_TYPES, PERM_FIELD } from "../session/build.js";
 import { BLANK_MATERIAL, PBR_TEXTURES, editOverride, describeOverride, overrideToJson } from "../render/gltf-materials.js";
 import { sameName } from "../multi/accounts.js";
@@ -25,6 +25,8 @@ import { experienceView, MATURITY } from "../session/experiences.js";
 import { makeSlurl, parseSlurl } from "../net/slurl.js";
 import { ShapeTable, SHAPE_GROUPS, SEX_PARAM as SEX_PARAM_ID } from "../avatar/shape.js";
 import { shapeParams, shapeWeights, createShape } from "../session/shape-wearable.js";
+import { TATTOO_SLOTS, isTattoo, tattooView, tattooText, createTattoo, readTattoo, saveTattoo } from "../session/tattoo.js";
+import { parseWearable } from "../session/asset-text.js";
 import { SOUND_RATE, MAX_SOUND_SECONDS, encodeVorbis } from "./sound.js";
 import { ACTIONS, KIND } from "./speech-text.js";
 import { SpeechError, DEFAULTS as SPEECH_DEFAULTS, PACES, RATE as SPEECH_RATE, PITCH as SPEECH_PITCH, MAX_TEXT as MAX_SPEECH_TEXT, checkSettings as speechSettings, describe as describeSpeech, spoken, knownVoices, listVoices, createSpeech, cutAtPauses, fadeEdges, toWav } from "./speech.js";
@@ -696,8 +698,13 @@ async function look(a, ctx) {
 // ---------------------------------------------------------------------------
 // inventory
 // ---------------------------------------------------------------------------
+/** Which wearable a clothing or body part item is ("tattoo", "shape"…), else "". */
+function wearableKind(it) {
+  return it.type === ASSET.CLOTHING || it.type === ASSET.BODYPART ? (WEARABLE_NAMES[it.flags & 0xff] || "").toLowerCase() : "";
+}
+
 function itemView(it) {
-  return { id: it.id, name: it.name, kind: itemKind(it), ...(it.created > 0 ? { acquired: new Date(it.created * 1000).toISOString() } : {}), ...(it.assetId && it.assetId !== NULL_UUID && (it.type === ASSET.TEXTURE || it.type === ASSET.MATERIAL) ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0), ...(it.nextOwnerMask !== undefined ? { nextOwner: permsText(it.nextOwnerMask >>> 0) } : {}) };
+  return { id: it.id, name: it.name, kind: itemKind(it), ...(wearableKind(it) ? { wearable: wearableKind(it) } : {}), ...(it.created > 0 ? { acquired: new Date(it.created * 1000).toISOString() } : {}), ...(it.assetId && it.assetId !== NULL_UUID && (it.type === ASSET.TEXTURE || it.type === ASSET.MATERIAL) ? { assetId: it.assetId } : {}), ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0), ...(it.nextOwnerMask !== undefined ? { nextOwner: permsText(it.nextOwnerMask >>> 0) } : {}) };
 }
 
 async function folderByPath(inv, path) {
@@ -721,6 +728,94 @@ function findItem(inv, ref) {
     fail("No item with that id is loaded: list its folder with inventory_list first.");
   }
   fail("Give `item`: an item id from inventory_list.");
+}
+
+// ---------------------------------------------------------------------------
+// tattoos
+// ---------------------------------------------------------------------------
+const TATTOO_PROPS = {
+  head: { type: ["string", "null"], description: "The head's texture: a texture asset id; \"none\" for empty." },
+  upper: { type: ["string", "null"], description: "The upper body's texture (torso and arms): a texture asset id; \"none\" for empty." },
+  lower: { type: ["string", "null"], description: "The lower body's texture (legs and feet): a texture asset id; \"none\" for empty." },
+  color: { type: "array", items: { type: "number" }, minItems: 3, maxItems: 3, description: "The tint [r, g, b], 0..1; [1, 1, 1] leaves the textures as they are." },
+};
+
+function wearableName(given, what) {
+  const name = String(given ?? "").trim();
+  if (!name) fail(`Give the ${what} a name.`);
+  if (/[|\r\n]/.test(name)) fail("A name has no | and no line breaks.");
+  if (name.length > 63) fail("A name is at most 63 characters.");
+  return name;
+}
+
+function wearableDescription(given) {
+  if (given === undefined || given === null) return undefined;
+  const description = String(given).replace(/[|\r\n]+/g, " ").trim();
+  if (description.length > 127) fail("A description is at most 127 characters.");
+  return description;
+}
+
+/** The tattoo item a call names: the account's own, link resolved. */
+function tattooItem(inv, ref) {
+  const it = inv.resolve(findItem(inv, ref));
+  if (!isTattoo(it)) fail(`"${it.name}" is not a tattoo (${wearableKind(it) || itemKind(it)}).`);
+  return it;
+}
+
+/** The textures and the tint a call gives: { textures: { head?, upper?, lower? } (null: empty), color? }. */
+function tattooChanges(inv, a) {
+  const textures = {};
+  for (const slot of Object.keys(TATTOO_SLOTS)) {
+    const v = a[slot];
+    if (v === undefined) continue;
+    const str = String(v ?? "").trim().toLowerCase();
+    if (v === null || str === "" || str === "none") {
+      textures[slot] = null;
+      continue;
+    }
+    if (!UUID.test(str)) fail(`${slot} is a texture asset id (from an upload or inventory_list), or "none".`);
+    // an inventory item's id is taken for the texture it holds
+    const held = inv.items?.get(str);
+    const item = held ? inv.resolve(held) : null;
+    if (item && item.type !== ASSET.TEXTURE) fail(`${slot}: "${item.name}" is not a texture (${itemKind(item)}).`);
+    textures[slot] = item ? item.assetId : str;
+  }
+  let color;
+  if (a.color !== undefined && a.color !== null) {
+    if (!Array.isArray(a.color) || a.color.length !== 3 || a.color.some((c) => typeof c !== "number" || !Number.isFinite(c) || c < 0 || c > 1)) fail("color is [r, g, b], each 0..1.");
+    color = a.color.map(Number);
+  }
+  return { textures, color };
+}
+
+/** What tattoo_get and tattoo_edit say of a tattoo; texture ids only of one the account made or has in full. */
+function tattooOut(s, it, w) {
+  const ag = s.agent;
+  const v = tattooView(w);
+  const full = PERM.MODIFY | PERM.COPY | PERM.TRANSFER;
+  const open = it.creator === ag.agentId || ((it.ownerMask >>> 0) & full) === full;
+  const textures = open ? v.textures : Object.fromEntries(Object.entries(v.textures).map(([k, id]) => [k, id ? "set" : null]));
+  return {
+    account: accountName(s), tattoo: it.name, item: it.id, ...(it.desc ? { description: it.desc } : {}), perms: permsText(it.ownerMask >>> 0),
+    ...textures, color: v.color.map(r2), worn: !!ag.inventory.isWorn?.(it),
+    ...(open ? {} : { texturesNote: "The texture ids are not given: the account did not make this tattoo and has not full permissions on it." }),
+  };
+}
+
+/** Put a tattoo on and say in `out` how it went. */
+async function wearTattoo(s, it, replace, out) {
+  const inv = s.agent.inventory;
+  try {
+    const res = await inv.wear([it], { replace });
+    out.worn = !res?.want || res.want.includes(it.id);
+    if (out.worn) {
+      note(s, `put on the tattoo "${it.name}"`);
+      out.next = "The grid is rebaking the avatar: the tattoo shows in some seconds (look draws it).";
+    } else out.note = "The tattoo was not put on (wearing it may be locked by RLV).";
+  } catch (e) {
+    out.worn = false;
+    out.note = `The tattoo was not put on: ${e.message}`;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1153,6 +1248,127 @@ export const TOOLS = [
           out.note = `The shape was made but not put on: ${e.message}`;
         }
       } else out.next = "It is in Body Parts; wear: true puts a new shape on.";
+      return out;
+    },
+  },
+  {
+    name: "tattoo_get",
+    title: "Read a tattoo",
+    description:
+      "A tattoo (the clothing layer of the system body that holds a texture for the head, the upper body and the lower body, and a tint): its name, whether it is worn, its three textures (`head`, `upper`, `lower`: texture asset ids, null where empty) and `color` [r, g, b]. `item` is the tattoo's id from inventory_list (tattoos are listed with wearable: \"tattoo\"; new ones are in Clothing). Left out: the tattoos the account wears now. The texture ids of a tattoo the account did not make and has not full permissions on are not given.",
+    inputSchema: obj({ account: S.account, item: { type: "string", description: "A tattoo's item id. Left out: the tattoos worn now." } }),
+    readOnly: true,
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const inv = ag.inventory;
+      if (!inv?.root || !ag.transfers) fail("The account's inventory is not ready yet.");
+      if (a.item === undefined || a.item === null || a.item === "") {
+        await asked("Reading the outfit", () => inv.ensureCof());
+        const worn = [...new Set(inv.cofLinksTo((l, t) => isTattoo(t)).map((l) => inv.items.get(l.assetId)))];
+        return { account: accountName(s), worn: worn.map(itemView), ...(worn.length ? { next: "tattoo_get with `item` reads one; tattoo_edit changes it." } : { note: "No tattoo is worn. inventory_list shows the ones in the inventory (wearable: \"tattoo\"); tattoo_create makes one." }) };
+      }
+      const it = tattooItem(inv, a.item);
+      const w = await asked(`Reading "${it.name}"`, () => readTattoo(ag, it));
+      return tattooOut(s, it, w);
+    },
+  },
+  {
+    name: "tattoo_create",
+    title: "Make a new tattoo",
+    description:
+      "Make a new tattoo in the account's Clothing folder, as New Clothes → New Tattoo and Save in a desktop viewer: `head`, `upper` and `lower` are the textures for the three parts of the system body (a texture asset id from an upload or inventory_list; left out: empty), `color` [r, g, b] 0..1 tints them (default white: the texture as it is). A tattoo texture is drawn on the body's UV layout for that part, with transparency where the skin shows. `wear: true` puts it on over what is worn (`replace: true` takes the other tattoos off first); the grid then rebakes the avatar, which takes some seconds. Costs nothing. It shows on the system body and on mesh bodies that use Bakes on Mesh.",
+    inputSchema: obj(
+      {
+        account: S.account,
+        name: { type: "string", maxLength: 63, description: "The new tattoo's name." },
+        description: { type: "string", maxLength: 127 },
+        ...TATTOO_PROPS,
+        wear: { type: "boolean", description: "Wear the new tattoo (default false)." },
+        replace: { type: "boolean", description: "With wear: take off the other tattoos worn (default false: add it)." },
+      },
+      ["name"],
+    ),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const inv = ag.inventory;
+      if (!inv || !ag.transfers) fail("The account's inventory is not ready yet.");
+      const name = wearableName(a.name, "tattoo");
+      const description = wearableDescription(a.description) ?? "";
+      const { textures, color } = tattooChanges(inv, a);
+      if (!ctx.limit("tattoo", 20)) fail("At most 20 tattoo saves a minute.");
+      let item;
+      try {
+        item = await createTattoo(ag, { name, description, textures, color });
+      } catch (e) {
+        fail(`The tattoo was not made: ${e.message}.`);
+      }
+      note(s, `made the tattoo "${name}"`);
+      const held = tattooView(parseWearable(tattooText({ name, textures, color })));
+      const out = { account: accountName(s), tattoo: name, item: item.id, folder: "Clothing", ...held.textures, color: held.color.map(r2), worn: false };
+      if (a.wear) await wearTattoo(s, item, !!a.replace, out);
+      else out.next = "It is in Clothing; tattoo_edit with wear: true puts it on.";
+      return out;
+    },
+  },
+  {
+    name: "tattoo_edit",
+    title: "Change a tattoo",
+    description:
+      "Change a tattoo the account may modify, as Edit Appearance does: `head`, `upper`, `lower` set a part's texture (a texture asset id; \"none\" empties the part), `color` [r, g, b] 0..1 the tint, `name` and `description` rename it; what is left out stays. The change is saved into the item; a tattoo that is worn is rebaked by the grid (some seconds). `wear: true` puts it on (with `replace: true` instead of the other tattoos), `wear: false` takes it off; with only `wear`, nothing else changes. tattoo_get shows what a tattoo holds.",
+    inputSchema: obj(
+      {
+        account: S.account,
+        item: { type: "string", description: "The tattoo's item id (inventory_list, tattoo_get)." },
+        name: { type: "string", maxLength: 63 },
+        description: { type: "string", maxLength: 127 },
+        ...TATTOO_PROPS,
+        wear: { type: "boolean", description: "true: put it on; false: take it off." },
+        replace: { type: "boolean", description: "With wear: true, take off the other tattoos worn (default false)." },
+      },
+      ["item"],
+    ),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const inv = ag.inventory;
+      if (!inv?.root || !ag.transfers) fail("The account's inventory is not ready yet.");
+      const it = tattooItem(inv, a.item);
+      const name = a.name === undefined ? undefined : wearableName(a.name, "tattoo");
+      const description = wearableDescription(a.description);
+      const { textures, color } = tattooChanges(inv, a);
+      const saving = name !== undefined || description !== undefined || color !== undefined || Object.keys(textures).length > 0;
+      if (!saving && a.wear === undefined) fail("Give what to change: head, upper, lower, color, name, description or wear.");
+      let w;
+      if (saving) {
+        if (it.owner && it.owner !== ag.agentId) fail(`"${it.name}" is not in ${accountName(s)}'s own inventory.`);
+        if (!(it.ownerMask & PERM.MODIFY)) fail(`${accountName(s)} may not modify "${it.name}" (${permsText(it.ownerMask >>> 0)}).`);
+        if (!ctx.limit("tattoo", 20)) fail("At most 20 tattoo saves a minute.");
+        const base = await asked(`Reading "${it.name}"`, () => readTattoo(ag, it));
+        w = await asked(`Saving "${it.name}"`, () => saveTattoo(ag, it, base, { name, description, textures, color }));
+        note(s, `changed the tattoo "${it.name}"`);
+      } else w = await asked(`Reading "${it.name}"`, () => readTattoo(ag, it));
+      await asked("Reading the outfit", () => inv.ensureCof());
+      const out = { ...tattooOut(s, it, w), saved: saving };
+      if (a.wear === true && !out.worn) await wearTattoo(s, it, !!a.replace, out);
+      else if (a.wear === false) {
+        if (out.worn) {
+          await asked(`Taking off "${it.name}"`, () => inv.takeOff([it]));
+          out.worn = inv.isWorn(it);
+          if (out.worn) out.note = "It could not be taken off (it may be locked on by RLV).";
+          else note(s, `took off the tattoo "${it.name}"`);
+        }
+      } else if (saving && out.worn) {
+        // a worn tattoo shows the change when the grid has baked the outfit again
+        try {
+          await inv.rewear(it);
+          out.rebaked = true;
+          out.next = "The grid is rebaking the avatar: the change shows in some seconds (look draws it).";
+        } catch (e) {
+          out.note = `The tattoo was saved, but the rebake was not asked for (${e.message}): taking it off and on shows the change.`;
+        }
+      }
       return out;
     },
   },

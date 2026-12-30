@@ -54,6 +54,16 @@ test("wearable: parse parameters and textures", () => {
   assert.throws(() => parseWearable("hello"), /Not a wearable/);
 });
 
+test("wearable asset text is written as it is read", async () => {
+  const { wearableText } = await import("../client/src/session/asset-text.js");
+  const text = wearableText({ name: "Ink|\nwork", description: "on the leg", type: 14, params: new Map([[1073, 0.25], [1071, 1]]), textures: new Map([[28, TEX_A.toUpperCase()]]) });
+  const w = parseWearable(text);
+  assert.deepEqual([w.version, w.name, w.description, w.type], [22, "Ink work", "on the leg", 14]);
+  assert.deepEqual([...w.params], [[1071, 1], [1073, 0.25]]);
+  assert.deepEqual([...w.textures], [[28, TEX_A]]);
+  assert.equal(parseWearable(WEARABLE).description, "", "a wearable text without a description line");
+});
+
 test("task inventory file", () => {
   const txt = `\tinv_object\t0
 \t{

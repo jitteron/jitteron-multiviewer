@@ -36,6 +36,20 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   given stay as the account's current shape. \`wear: true\` puts it on.
   Make shapes from the user's numbers or the account's own shape: copying
   someone else's shape without their leave breaks the grid's rules.
+- A tattoo is a clothing layer of the system body: one texture each for
+  the head, the upper body (torso and arms) and the lower body (legs and
+  feet), and a tint. \`tattoo_create\` makes one in Clothing from texture
+  asset ids (\`head\`, \`upper\`, \`lower\`; upload the pictures first) and
+  \`wear: true\` puts it on. \`tattoo_get\` reads one (without \`item\`: the
+  tattoos worn now); \`tattoo_edit\` changes its textures ("none" empties
+  a part), tint and name, and with \`wear\` true or false puts it on or
+  takes it off. Making and saving one costs nothing beyond the texture
+  uploads.
+- A tattoo texture follows the body's UV layout for that part and is
+  transparent where the skin shows: upload it with its alpha (PNG). After
+  wearing or changing one the grid rebakes the avatar, which takes some
+  seconds: \`look\` at the avatar then shows it. Mesh bodies show tattoos
+  only when they use Bakes on Mesh.
 - \`region_info\` tells about the whole region: everyone in it (with the
   parcel each is on) and its parcels (name, owner, area, prims, what is
   allowed, bounds, and a point \`inside\` each to go to). The first call
@@ -283,7 +297,8 @@ this server. Only the accounts the user switched MCP on for are yours to use.
   existing one with \`replace\`. Compile errors come back with line numbers.
 - \`object_notecard\` writes plain text into a new notecard in a prim (a copy
   stays in the account's Notecards folder).
-- \`inventory_list\` shows an account's inventory folder by folder;
+- \`inventory_list\` shows an account's inventory folder by folder
+  (clothing and body parts say which \`wearable\` they are);
   \`inventory_rez\` puts an object from it in the world.
 
 ## Experiences

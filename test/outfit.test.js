@@ -282,3 +282,36 @@ test("outfits: the bake waits until the Current Outfit folder holds the new outf
   assert.equal(reads, 3);
   assert.deepEqual(baked, [{ url: "cap:appearance", cof_version: 11 }]);
 });
+
+// ---- saving a wearable ----------------------------------------------------------
+test("wearable: saving puts the uploaded asset into the item, and a worn one gets a new outfit link", async () => {
+  const listeners = new Set();
+  const { inv, sent } = setup([], []);
+  inv.agent.on = (ev, fn) => (listeners.add(fn), () => listeners.delete(fn));
+  const shirt = [...inv.items.values()].find((it) => it.name === "shirt" && it.type === ASSET.CLOTHING);
+  Object.assign(shirt, { ownerMask: 0x7fffffff, creator: uid(), owner: inv.agent.agentId, group: uid() });
+  const TX = uid(), NEW = uid();
+  const done = inv.updateItem(shirt, { name: "blouse", transactionId: TX, assetId: NEW });
+  const m = sent.find((x) => x.name === "UpdateInventoryItem").b;
+  assert.equal(m.AgentData.TransactionID, TX);
+  assert.equal(m.InventoryData[0].TransactionID, TX);
+  assert.equal(new TextDecoder().decode(m.InventoryData[0].Name).replace(/\0$/, ""), "blouse");
+  assert.equal(shirt.assetId, NEW);
+  // the grid's answer carries the callback id
+  for (const fn of [...listeners]) fn(shirt, { callbackId: m.InventoryData[0].CallbackID });
+  assert.equal(await done, shirt);
+  assert.equal(listeners.size, 0);
+  assert.throws(() => inv.updateItem({ ...shirt, id: uid(), ownerMask: 0x8000 }, { name: "x" }), /no-modify/);
+
+  // worn: a new link is asked for and the old one removed, then the bake
+  const baked = [];
+  inv.rebake = async (o) => baked.push(o);
+  const old = [...inv.items.values()].find((it) => it.type === ASSET.LINK && it.assetId === shirt.id).id;
+  sent.length = 0;
+  assert.equal(await inv.rewear(shirt), true);
+  assert.deepEqual(sent.map((x) => x.name), ["LinkInventoryItem", "RemoveInventoryItem"]);
+  assert.equal(sent[0].b.InventoryBlock.OldItemID, shirt.id);
+  assert.deepEqual(baked, [{ want: [shirt.id], gone: [old] }]);
+  // not worn any more: nothing to do
+  assert.equal(await inv.rewear(shirt), false);
+});

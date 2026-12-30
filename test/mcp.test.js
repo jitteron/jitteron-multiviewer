@@ -1817,6 +1817,105 @@ test("shape_create makes a shape from slider values and can put it on", async ()
   assert.equal(uploads.length, 2);
 });
 
+test("tattoo_create, tattoo_get and tattoo_edit make, read and change a tattoo", async () => {
+  const { parseWearable } = await import("../client/src/session/asset-text.js");
+  const TEX_A = "aaaaaaaa-1111-0000-0000-000000000001";
+  const TEX_B = "bbbbbbbb-1111-0000-0000-000000000002";
+  const NONE = "c228d1cf-4b5d-4ba8-84f4-899a0796aa97";
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const a = s.agent;
+  const inv = a.inventory;
+  // the grid: uploads are kept by asset id, and an item's asset is what was saved into it last
+  const assets = new Map();
+  const uploads = [];
+  a.transfers.uploadAsset = async (region, type, bytes) => {
+    const n = uploads.push({ type, text: new TextDecoder().decode(bytes) });
+    const up = { transactionId: `77777777-0000-0000-0000-00000000000${n}`, assetId: `88888888-0000-0000-0000-00000000000${n}` };
+    assets.set(up.transactionId, uploads[n - 1].text);
+    assets.set(up.assetId, uploads[n - 1].text);
+    return up;
+  };
+  a.transfers.fetchItemAsset = async (it) => new TextEncoder().encode(assets.get(it.assetId));
+  const made = inv.createItem;
+  inv.createItem = async (o) => Object.assign(await made(o), { flags: o.wearableType, assetId: o.transactionId, creator: a.agentId, desc: o.description });
+  inv.updateItem = async (it, o) => {
+    a.calls.push(["updateItem", it.id, o]);
+    if (o.name !== undefined) it.name = o.name;
+    if (o.description !== undefined) it.desc = o.description;
+    it.assetId = o.assetId;
+    return it;
+  };
+  const worn = new Set();
+  inv.ensureCof = async () => {};
+  inv.isWorn = (it) => worn.has(it.id);
+  inv.cofLinksTo = (pred) => [...worn].map((id) => ({ assetId: id })).filter((l) => pred(l, inv.items.get(l.assetId)));
+  inv.wear = async (items, opts) => (a.calls.push(["wear", items.map((it) => it.id), opts]), items.forEach((it) => worn.add(it.id)), { want: items.map((it) => it.id) });
+  inv.takeOff = async (items) => (a.calls.push(["takeOff", items.map((it) => it.id)]), items.forEach((it) => worn.delete(it.id)));
+  inv.rewear = async (it) => (a.calls.push(["rewear", it.id]), true);
+
+  // a new tattoo with a texture on the lower body, worn at once
+  let r = await call(ctx, "tattoo_create", { name: "Rose", lower: TEX_A.toUpperCase(), wear: true });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual({ lower: r.data.lower, upper: r.data.upper, head: r.data.head, color: r.data.color, worn: r.data.worn }, { lower: TEX_A, upper: null, head: null, color: [1, 1, 1], worn: true });
+  const id = r.data.item;
+  assert.equal(uploads[0].type, 5);
+  let w = parseWearable(uploads[0].text);
+  assert.deepEqual([w.name, w.type, w.textures.get(26), w.textures.get(27), w.textures.get(28)], ["Rose", 14, NONE, NONE, TEX_A]);
+  assert.deepEqual([1071, 1072, 1073].map((p) => w.params.get(p)), [1, 1, 1]);
+  const item = a.calls.find((c) => c[0] === "createItem")[1];
+  assert.deepEqual({ type: item.type, invType: item.invType, wearableType: item.wearableType, folder: item.folder }, { type: 5, invType: 18, wearableType: 14, folder: "folder-5" });
+  assert.deepEqual(a.calls.find((c) => c[0] === "wear").slice(1), [[id], { replace: false }]);
+
+  // read it; without an item, the tattoos worn
+  r = await call(ctx, "tattoo_get", { item: id });
+  assert.deepEqual({ tattoo: r.data.tattoo, lower: r.data.lower, worn: r.data.worn }, { tattoo: "Rose", lower: TEX_A, worn: true });
+  r = await call(ctx, "tattoo_get");
+  assert.deepEqual(r.data.worn.map((x) => [x.id, x.wearable]), [[id, "tattoo"]]);
+
+  // change it while worn: what is not given stays, and the outfit is rebaked
+  r = await call(ctx, "tattoo_edit", { item: id, upper: TEX_B, color: [1, 0.5, 0], name: "Red rose" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual({ tattoo: r.data.tattoo, lower: r.data.lower, upper: r.data.upper, color: r.data.color, saved: r.data.saved, rebaked: r.data.rebaked }, { tattoo: "Red rose", lower: TEX_A, upper: TEX_B, color: [1, 0.5, 0], saved: true, rebaked: true });
+  w = parseWearable(uploads[1].text);
+  assert.deepEqual([w.name, w.textures.get(27), w.textures.get(28), w.params.get(1072)], ["Red rose", TEX_B, TEX_A, 0.5]);
+  const saved = a.calls.find((c) => c[0] === "updateItem");
+  assert.deepEqual([saved[1], saved[2].transactionId, saved[2].name], [id, "77777777-0000-0000-0000-000000000002", "Red rose"]);
+  assert.equal(a.calls.filter((c) => c[0] === "rewear").length, 1);
+
+  // empty a part and take it off; then only put it on again: nothing is saved
+  r = await call(ctx, "tattoo_edit", { item: id, lower: "none", wear: false });
+  assert.deepEqual({ lower: r.data.lower, worn: r.data.worn }, { lower: null, worn: false });
+  assert.equal(parseWearable(uploads[2].text).textures.get(28), NONE);
+  r = await call(ctx, "tattoo_edit", { item: id, wear: true, replace: true });
+  assert.deepEqual({ saved: r.data.saved, worn: r.data.worn }, { saved: false, worn: true });
+  assert.equal(uploads.length, 3);
+  assert.deepEqual(a.calls.filter((c) => c[0] === "wear")[1].slice(1), [[id], { replace: true }]);
+
+  // a texture item of the inventory stands for its texture
+  const TEX_ITEM = "cccccccc-1111-0000-0000-000000000003";
+  inv.items.set(TEX_ITEM, { id: TEX_ITEM, name: "Ink", type: 0, invType: 0, assetId: TEX_B, ownerMask: 0x7fffffff });
+  r = await call(ctx, "tattoo_edit", { item: id, head: TEX_ITEM });
+  assert.equal(r.data.head, TEX_B);
+
+  // someone else's tattoo without modify: read without its texture ids, not changed
+  const LOCKED = "dddddddd-1111-0000-0000-000000000004";
+  inv.items.set(LOCKED, { id: LOCKED, name: "Bought", type: 5, invType: 18, flags: 14, assetId: "88888888-0000-0000-0000-000000000001", owner: a.agentId, creator: OTHER, ownerMask: 0x8000 });
+  r = await call(ctx, "tattoo_get", { item: LOCKED });
+  assert.equal(r.data.lower, "set");
+  assert.match(r.data.texturesNote, /not given/);
+  r = await call(ctx, "tattoo_edit", { item: LOCKED, color: [0, 0, 0] });
+  assert.equal(r.isError, true);
+  assert.match(r.text, /may not modify/);
+
+  // what cannot be
+  for (const bad of [{ item: NOTE, color: [1, 1, 1] }, { item: id }, { item: id, lower: "rose.png" }, { item: id, color: [2, 0, 0] }, { item: id, head: NOTE }, { item: id, name: "a|b" }]) {
+    const no = await call(ctx, "tattoo_edit", bad);
+    assert.equal(no.isError, true, JSON.stringify(bad));
+  }
+  assert.equal((await call(ctx, "tattoo_create", { name: " " })).isError, true);
+});
+
 // ---------------------------------------------------------------------------
 // speech: a text spoken by a Grok voice, as sounds (speech_create)
 // ---------------------------------------------------------------------------
