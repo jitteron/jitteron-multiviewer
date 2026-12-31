@@ -2147,10 +2147,11 @@ export const TOOLS = [
   {
     name: "object_script",
     title: "Write a script into a prim",
-    description: "Put LSL source into a prim the account may modify, compiled as Mono. Without `replace` it makes a new script called `name` (default \"New Script\"): saved first in the account's Scripts folder (a copy stays there), then put into the prim and started (unless `running` is false). With `replace` (a script's name or item id from object_contents) it overwrites that script's source in place and restarts it. Compile errors come back with line numbers; a new script that does not compile is not put in. `experience` compiles it for an experience the account contributes to (id or exact name; experience_list shows them), so its llRequestExperiencePermissions and key-value calls work; \"none\" takes the experience off; left out, a rewritten script keeps the one it had. `link` picks the prim of a link set. Scripts run with the owner's rights: write only what the user asked for.",
+    description: "Put LSL source into a prim the account may modify, compiled as Mono. Without `replace` it makes a new script called `name` (default \"New Script\"): saved first in the account's Scripts folder (a copy stays there), then put into the prim and started (unless `running` is false); `description` is its item description (default none). With `replace` (a script's name or item id from object_contents) it overwrites that script's source in place and restarts it. Compile errors come back with line numbers; a new script that does not compile is not put in. `experience` compiles it for an experience the account contributes to (id or exact name; experience_list shows them), so its llRequestExperiencePermissions and key-value calls work; \"none\" takes the experience off; left out, a rewritten script keeps the one it had. `link` picks the prim of a link set. Scripts run with the owner's rights: write only what the user asked for.",
     inputSchema: obj({
       account: S.account, object: S.object, link: S.link, source: { type: "string", description: "The LSL source." },
-      name: { type: "string", maxLength: 63 }, replace: { type: "string", description: "A script in the prim to overwrite: name or item id." }, running: { type: "boolean" },
+      name: { type: "string", maxLength: 63 }, description: { type: "string", maxLength: 127, description: "A new script's item description (default none)." },
+      replace: { type: "string", description: "A script in the prim to overwrite: name or item id." }, running: { type: "boolean" },
       experience: { type: "string", description: 'The experience to compile it for: an id or exact name of one the account contributes to; "none" for none.' },
     }, ["object", "source"]),
     async run(a, ctx) {
@@ -2185,7 +2186,7 @@ export const TOOLS = [
       const name = clipText(String(a.name || "New Script").trim() || "New Script", 63);
       let it;
       try {
-        it = await inv.createItem({ folder: inv.folderOfType(ASSET.LSL_TEXT), type: ASSET.LSL_TEXT, invType: 10, name, description: "Written by an AI agent" });
+        it = await inv.createItem({ folder: inv.folderOfType(ASSET.LSL_TEXT), type: ASSET.LSL_TEXT, invType: 10, name, description: clipText(String(a.description ?? "").trim(), 127) });
       } catch (e) {
         fail(`Making the script in the inventory failed: ${e.message}.`);
       }

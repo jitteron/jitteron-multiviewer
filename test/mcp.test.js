@@ -667,10 +667,15 @@ test("prim contents: list, add an inventory item, write and rewrite a script, re
   r = await call(ctx, "object_script", { object: BOX, name: "Hello", source: "default { state_entry() { llSay(0, \"hi\"); } }" });
   assert.equal(r.isError, undefined, r.text);
   assert.equal(s.agent.calls.find((c) => c[0] === "createItem")[1].folder, "folder-10");
+  assert.equal(s.agent.calls.find((c) => c[0] === "createItem")[1].description, ""); // no description unless asked
   const add = s.agent.calls.filter((c) => c[0] === "addContent").at(-1);
   assert.deepEqual(add[3], { running: true });
   assert.ok(r.data.item);
   assert.equal(r.data.compiled, true);
+  r = await call(ctx, "object_script", { object: BOX, name: "Hello 2", description: "Greets", source: "default { state_entry() { } }" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(s.agent.calls.filter((c) => c[0] === "createItem").at(-1)[1].description, "Greets");
+  assert.equal((await call(ctx, "object_content_remove", { object: BOX, item: r.data.item })).isError, undefined);
   // one that does not compile is not put in, and its inventory copy goes
   const adds = s.agent.calls.filter((c) => c[0] === "addContent").length;
   r = await call(ctx, "object_script", { object: BOX, source: "oops" });
