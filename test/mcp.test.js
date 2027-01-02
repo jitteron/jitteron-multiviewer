@@ -1324,6 +1324,109 @@ test("inventory_give offers an item to an avatar by id, known name or people sea
   assert.match((await call(ctx, "inventory_give", { item: BOAT, to: OTHER })).text, /no-transfer/);
 });
 
+test("inventory_folder_create, inventory_rename and inventory_move change the account's own inventory", async () => {
+  const { Inventory } = await import("../client/src/session/inventory.js");
+  const s = account({ mcp: true }, fakeAgent());
+  const ctx = context([s]);
+  const ag = s.agent;
+  const sent = [];
+  ag.region.circuit = { send: (name, blocks) => sent.push([name, blocks]) };
+  const inv = (ag.inventory = new Inventory(ag));
+  const id = (n) => `f0000000-0000-0000-0000-0000000000${n}`;
+  const [ROOT, OBJECTS, TRASH, COF, MINE, SUB, LIB, BOAT, LOCKED, WORN, LIBITEM] = ["01", "02", "03", "04", "05", "06", "07", "11", "12", "13", "14"].map(id);
+  inv.root = ROOT;
+  inv.trash = TRASH;
+  inv.cof = COF;
+  for (const f of [
+    { id: ROOT, parent: "00000000-0000-0000-0000-000000000000", name: "My Inventory", type: 8 },
+    { id: OBJECTS, parent: ROOT, name: "Objects", type: 6 },
+    { id: TRASH, parent: ROOT, name: "Trash", type: 14 },
+    { id: COF, parent: ROOT, name: "Current Outfit", type: 46 },
+    { id: MINE, parent: ROOT, name: "Mine", type: -1 },
+    { id: SUB, parent: MINE, name: "Sub", type: -1 },
+    { id: LIB, parent: "00000000-0000-0000-0000-000000000000", name: "Library", type: 8, library: true },
+  ]) inv.putFolder(f).loaded = true;
+  const item = (o) => inv.putItem({ type: 6, invType: 6, owner: ME, creator: ME, ownerMask: 0x7fffffff, nextOwnerMask: 0x8e000, ...o });
+  item({ id: BOAT, parent: OBJECTS, name: "Boat" });
+  item({ id: LOCKED, parent: OBJECTS, name: "Locked", ownerMask: 0x7fffffff & ~0x4000 });
+  item({ id: WORN, parent: COF, name: "Hat link", type: 24 });
+  item({ id: LIBITEM, parent: LIB, name: "Library tree", owner: OTHER });
+
+  // a new folder, by path and at the top
+  let r = await call(ctx, "inventory_folder_create", { name: " Boats ", parent: "objects" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(r.data.path, "Objects/Boats");
+  const BOATS = r.data.id;
+  assert.equal(sent.at(-1)[0], "CreateInventoryFolder");
+  assert.equal(sent.at(-1)[1].FolderData.ParentID, OBJECTS);
+  assert.equal(inv.folders.get(BOATS).name, "Boats");
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: made the inventory folder "Objects\/Boats"/);
+  r = await call(ctx, "inventory_folder_create", { name: "Top" });
+  assert.equal(inv.folders.get(r.data.id).parent, ROOT);
+  assert.match((await call(ctx, "inventory_folder_create", { name: "boats", parent: OBJECTS })).text, /already has a folder "Boats"/);
+  assert.match((await call(ctx, "inventory_folder_create", { name: "X", parent: "Trash" })).text, /Trash/);
+  assert.match((await call(ctx, "inventory_folder_create", { name: "X", parent: COF })).text, /Current Outfit/);
+  assert.match((await call(ctx, "inventory_folder_create", { name: "X", parent: LIB })).text, /Library/);
+  assert.match((await call(ctx, "inventory_folder_create", { name: "  " })).text, /Give `name`/);
+  assert.match((await call(ctx, "inventory_folder_create", { name: "x".repeat(64) })).text, /63 bytes/);
+  assert.match((await call(ctx, "inventory_folder_create", { name: "X", parent: "Nowhere" })).text, /no folder "Nowhere"/);
+
+  // renaming an item and a folder
+  sent.length = 0;
+  r = await call(ctx, "inventory_rename", { item: BOAT, name: "Row|boat" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(sent[0][0], "UpdateInventoryItem");
+  assert.equal(new TextDecoder().decode(sent[0][1].InventoryData[0].Name).replace(/\0$/, ""), "Row boat");
+  assert.deepEqual([r.data.was, r.data.item.name, inv.items.get(BOAT).name], ["Boat", "Row boat", "Row boat"]);
+  r = await call(ctx, "inventory_rename", { folder: "Mine/Sub", name: "Deeper" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.equal(sent.at(-1)[0], "UpdateInventoryFolder");
+  assert.deepEqual([r.data.was, r.data.path], ["Sub", "Mine/Deeper"]);
+  assert.match((await call(ctx, "inventory_rename", { item: LOCKED, name: "X" })).text, /no-modify/);
+  assert.match((await call(ctx, "inventory_rename", { item: LIBITEM, name: "X" })).text, /Library/);
+  assert.match((await call(ctx, "inventory_rename", { folder: "Objects", name: "X" })).text, /system folder/);
+  assert.match((await call(ctx, "inventory_rename", { folder: ROOT, name: "X" })).text, /system folder/);
+  assert.match((await call(ctx, "inventory_rename", { name: "X" })).text, /`item` or `folder`/);
+  assert.match((await call(ctx, "inventory_rename", { item: BOAT, folder: "Mine", name: "X" })).text, /`item` or `folder`/);
+
+  // moving items and folders
+  sent.length = 0;
+  r = await call(ctx, "inventory_move", { items: [BOAT, LOCKED], folders: ["Mine/Deeper"], to: "Objects/Boats" });
+  assert.equal(r.isError, undefined, r.text);
+  assert.deepEqual(sent.map((x) => x[0]), ["MoveInventoryItem", "MoveInventoryItem", "MoveInventoryFolder"]);
+  assert.deepEqual(sent[0][1].InventoryData[0], { ItemID: BOAT, FolderID: BOATS, NewName: new Uint8Array(0) });
+  assert.deepEqual(sent[2][1].InventoryData[0], { FolderID: SUB, ParentID: BOATS });
+  assert.equal(r.data.to, "Objects/Boats");
+  assert.deepEqual(r.data.items.map((x) => x.name), ["Row boat", "Locked"]);
+  assert.deepEqual(r.data.folders, [{ id: SUB, name: "Deeper", path: "Objects/Boats/Deeper" }]);
+  assert.ok(inv.kids(BOATS).items.has(BOAT) && !inv.kids(OBJECTS).items.has(BOAT));
+  assert.match(s.tabs.get("local").lines.at(-1).text, /AI agent: moved 3 inventory items and folders to "Objects\/Boats"/);
+  // what is there already stays; "" is the top
+  sent.length = 0;
+  r = await call(ctx, "inventory_move", { items: [BOAT], to: BOATS });
+  assert.match(r.data.note, /Already there: Row boat/);
+  assert.equal(sent.length, 0);
+  r = await call(ctx, "inventory_move", { items: [BOAT], to: "" });
+  assert.equal(r.data.to, "My Inventory");
+  assert.equal(inv.items.get(BOAT).parent, ROOT);
+  // refused, and then nothing of the call moves
+  sent.length = 0;
+  assert.match((await call(ctx, "inventory_move", { items: [BOAT], to: "Trash" })).text, /does not delete/);
+  assert.match((await call(ctx, "inventory_move", { items: [BOAT], to: COF })).text, /Current Outfit/);
+  assert.match((await call(ctx, "inventory_move", { items: [BOAT], to: LIB })).text, /Library/);
+  assert.match((await call(ctx, "inventory_move", { items: [BOAT, WORN], to: "Mine" })).text, /Current Outfit/);
+  assert.match((await call(ctx, "inventory_move", { items: [BOAT, LIBITEM], to: "Mine" })).text, /Library/);
+  assert.match((await call(ctx, "inventory_move", { items: [BOAT], folders: ["Objects"], to: "Mine" })).text, /system folder/);
+  assert.match((await call(ctx, "inventory_move", { folders: ["Objects/Boats"], to: "Objects/Boats/Deeper" })).text, /into itself/);
+  assert.match((await call(ctx, "inventory_move", { folders: [BOATS], to: BOATS })).text, /into itself/);
+  assert.match((await call(ctx, "inventory_move", { to: "Mine" })).text, /what to move/);
+  assert.match((await call(ctx, "inventory_move", { items: ["f0000000-0000-0000-0000-0000000000ff"], to: "Mine" })).text, /No item with that id/);
+  assert.equal(sent.length, 0);
+  assert.equal(inv.items.get(BOAT).parent, ROOT);
+  const tools = (await import("../client/src/mcp/tools.js")).TOOLS;
+  for (const n of ["inventory_folder_create", "inventory_rename", "inventory_move"]) assert.ok(!tools.find((x) => x.name === n).readOnly, n);
+});
+
 // ---------------------------------------------------------------------------
 // experiences
 // ---------------------------------------------------------------------------

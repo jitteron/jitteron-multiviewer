@@ -135,6 +135,9 @@ Without a token, `GET /mcp` describes the service.
 | `teleport` | To a region and position, an SLURL, or home; resolves on arrival. |
 | `sit`, `stand`, `object_touch` | Sit on an object or the ground, stand up, touch an object. |
 | `inventory_list`, `inventory_rez` | An inventory folder; rez an object from it. |
+| `inventory_folder_create` | A new, empty folder in the account's inventory: in `parent` (a path from the top or a folder id), or at the top. |
+| `inventory_rename` | A new name for an item the account may modify (`item`) or for an ordinary folder (`folder`). System folders keep their names. |
+| `inventory_move` | Move items (`items`) and ordinary folders (`folders`) into the folder `to`. Not into the Trash, not into or out of Current Outfit, no folder into itself; all of them move or none. |
 | `object_create` | A new prim (box, cylinder, prism, sphere, torus, tube, ring) at a position, with size, rotation, name, description, texture and colour. The land must allow building. |
 | `object_move` | Move (`position`, or `by` an offset), turn (`rotation` in degrees) or resize (`size`, one prim) an object the account may modify; the link set moves together; `link` (a link number or a prim's id) picks one prim, whose position and rotation are relative to the root. |
 | `object_delete` | Send an object the account owns to its Trash, or with `take` into its inventory. Marked destructive. |

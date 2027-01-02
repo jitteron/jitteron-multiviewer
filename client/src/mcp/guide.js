@@ -300,6 +300,12 @@ this server. Only the accounts the user switched MCP on for are yours to use.
 - \`inventory_list\` shows an account's inventory folder by folder
   (clothing and body parts say which \`wearable\` they are);
   \`inventory_rez\` puts an object from it in the world.
+- \`inventory_folder_create\` makes a new folder (in \`parent\`, or at the
+  top); \`inventory_rename\` renames an item the account may modify or an
+  ordinary folder; \`inventory_move\` moves items and folders into a folder
+  (\`to\`). Folders are named by a path from the top ("Objects/Furniture")
+  or by id. System folders (Objects, Trash…) are neither renamed nor moved,
+  nothing goes into the Trash, and the Library stays as it is.
 
 ## Experiences
 

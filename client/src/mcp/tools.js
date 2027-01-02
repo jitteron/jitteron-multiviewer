@@ -13,7 +13,7 @@
 //   viewer.login(session) / logout(session)
 //   viewer.speechAi(session)        the xAI key speech is made with -> { apiKey ("" without one), baseUrl, fetch }
 import { PCODE_AVATAR, PCODE_PRIM, ownedBy } from "../world/objects.js";
-import { ASSET, itemKind, WEARABLE_NAMES } from "../session/inventory.js";
+import { ASSET, FOLDER, itemKind, WEARABLE_NAMES } from "../session/inventory.js";
 import { PRIM_TYPES, PERM_FIELD } from "../session/build.js";
 import { BLANK_MATERIAL, PBR_TEXTURES, editOverride, describeOverride, overrideToJson } from "../render/gltf-materials.js";
 import { sameName } from "../multi/accounts.js";
@@ -728,6 +728,41 @@ function findItem(inv, ref) {
     fail("No item with that id is loaded: list its folder with inventory_list first.");
   }
   fail("Give `item`: an item id from inventory_list.");
+}
+
+/** A folder by its path from the top or its id (left out: the top). */
+async function findFolder(inv, ref) {
+  const str = String(ref ?? "").trim();
+  if (!UUID.test(str)) return folderByPath(inv, str);
+  if (!inv.folders.has(str.toLowerCase())) fail("No folder with that id: inventory_list gives a folder's id.");
+  return str.toLowerCase();
+}
+
+/** A folder's path from the top, as inventory_list takes it ("" for the top). */
+function folderPath(inv, id) {
+  const parts = [];
+  for (let f = inv.folders.get(id), n = 0; f && f.id !== inv.root && n < 64; f = inv.folders.get(f.parent), n++) parts.unshift(f.name);
+  return parts.join("/");
+}
+
+const folderLabel = (inv, id) => folderPath(inv, id) || inv.folders.get(id)?.name || "My Inventory";
+
+/** An ordinary folder: one the resident made (or an outfit), not Objects, Trash and the like. */
+const plainFolder = (f) => f.type === FOLDER.NONE || f.type === FOLDER.OUTFIT;
+
+/** Fails unless new things may be put in this folder of the account's own inventory. */
+function checkTarget(inv, id, doing) {
+  if (inv.folders.get(id).library || !inv.isUnder(id, inv.root)) fail(`The Library can't be changed: ${doing} the account's own inventory.`);
+  if (inv.cof && inv.isUnder(id, inv.cof)) fail("Current Outfit holds what the avatar wears: nothing is put there by hand.");
+  if (inv.trash && inv.isUnder(id, inv.trash)) fail("That is the Trash: this tool does not delete.");
+}
+
+/** A name for an item or folder as the grid takes it. */
+function inventoryName(v) {
+  const name = String(v ?? "").replace(/[\r\n|]+/g, " ").trim();
+  if (!name) fail("Give `name`: the new name.");
+  if (new TextEncoder().encode(name).length > 63) fail("A name is at most 63 bytes long.");
+  return name;
 }
 
 // ---------------------------------------------------------------------------
@@ -1632,8 +1667,7 @@ export const TOOLS = [
       const s = sessionOf(ctx, a);
       const inv = s.agent.inventory;
       if (!inv?.root) fail("This account's inventory is not loaded.");
-      const id = UUID.test(String(a.folder || "")) ? String(a.folder).toLowerCase() : await folderByPath(inv, a.folder);
-      if (!inv.folders.has(id)) fail("No folder with that id.");
+      const id = await findFolder(inv, a.folder);
       await inv.fetch(id);
       const k = inv.kids(id);
       const folders = [...k.folders].map((f) => inv.folders.get(f)).filter(Boolean).map((f) => ({ id: f.id, name: f.name }));
@@ -1664,6 +1698,112 @@ export const TOOLS = [
       if (!got) return { account: accountName(s), item: it.name, note: "Sent; the new object was not seen within 10 s (the land may not allow it). scene shows what is there." };
       const o = got[1];
       return { account: accountName(s), item: it.name, object: { id: o.fullId, localId: o.localId, position: v2(o.position), size: v2(o.scale) } };
+    },
+  },
+  {
+    name: "inventory_folder_create",
+    title: "Make a new inventory folder",
+    description: "Make a new, empty folder in the account's inventory. `parent` is the folder to make it in: a path from the top such as \"Objects/Furniture\", or a folder id; left out: the top. Returns the new folder's id and path. A folder of that name already there is an error.",
+    inputSchema: obj({ account: S.account, name: { type: "string", description: "The new folder's name." }, parent: { type: "string", description: "A folder path from the top, or a folder id. Left out: the top." } }, ["name"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const inv = s.agent.inventory;
+      if (!inv?.root) fail("This account's inventory is not loaded.");
+      const name = inventoryName(a.name);
+      const parent = await findFolder(inv, a.parent);
+      checkTarget(inv, parent, "make folders in");
+      await inv.fetch(parent);
+      const twin = [...inv.kids(parent).folders].map((f) => inv.folders.get(f)).find((f) => f && f.name.toLowerCase() === name.toLowerCase());
+      if (twin) fail(`"${folderLabel(inv, parent)}" already has a folder "${twin.name}" (${twin.id}).`);
+      const id = inv.createFolder(parent, name);
+      note(s, `made the inventory folder "${folderPath(inv, id)}"`);
+      return { account: accountName(s), folder: name, id, path: folderPath(inv, id), next: "inventory_move puts items and folders in it." };
+    },
+  },
+  {
+    name: "inventory_rename",
+    title: "Rename an inventory item or folder",
+    description: "Give an item (`item`: an id from inventory_list) or a folder (`folder`: a path from the top, or a folder id) of the account's inventory a new `name`. An item must be one the account may modify (a link can always be renamed); a folder must be an ordinary one: Objects, Trash and the other system folders keep their names. Nothing in the Library.",
+    inputSchema: obj({ account: S.account, item: { type: "string", description: "An item id from inventory_list." }, folder: { type: "string", description: "A folder path from the top, or a folder id." }, name: { type: "string", description: "The new name." } }, ["name"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const inv = ag.inventory;
+      if (!inv?.root) fail("This account's inventory is not loaded.");
+      if ((a.item === undefined) === (a.folder === undefined)) fail("Give `item` or `folder`: the one to rename.");
+      const name = inventoryName(a.name);
+      if (a.item !== undefined) {
+        const it = findItem(inv, a.item);
+        if (inv.folders.get(it.parent)?.library || (it.owner && it.owner !== ag.agentId)) fail("That item is in the Library, not the account's inventory.");
+        if (!(it.ownerMask & PERM.MODIFY) && it.type !== ASSET.LINK) fail(`"${it.name}" is no-modify: it can't be renamed.`);
+        const was = it.name;
+        if (was !== name) {
+          inv.rename(it, name);
+          note(s, `renamed the inventory item "${was}" to "${name}"`);
+        }
+        return { account: accountName(s), was, item: itemView(it) };
+      }
+      const id = await findFolder(inv, a.folder);
+      const f = inv.folders.get(id);
+      if (f.library || !inv.isUnder(id, inv.root)) fail("The Library can't be changed.");
+      if (id === inv.root || !plainFolder(f)) fail(`"${f.name}" is a system folder: it keeps its name.`);
+      const was = f.name;
+      if (was !== name) {
+        inv.renameFolder(id, name);
+        note(s, `renamed the inventory folder "${was}" to "${name}"`);
+      }
+      return { account: accountName(s), was, folder: name, id, path: folderPath(inv, id) };
+    },
+  },
+  {
+    name: "inventory_move",
+    title: "Move inventory items and folders",
+    description: "Move items (`items`: ids from inventory_list) and whole folders (`folders`: paths from the top, or folder ids) of the account's inventory into the folder `to` (a path from the top, or a folder id; \"\" is the top). Nothing is copied: each leaves the folder it was in. Only ordinary folders move, not Objects, Trash and the other system folders, and no folder into itself. Not into the Trash (this tool does not delete), not into or out of Current Outfit, nothing in the Library. Either everything asked for moves or, when one of them can't, nothing does.",
+    inputSchema: obj({
+      account: S.account,
+      items: { type: "array", maxItems: 100, items: { type: "string" }, description: "Item ids from inventory_list." },
+      folders: { type: "array", maxItems: 20, items: { type: "string" }, description: "Folders to move: paths from the top, or folder ids." },
+      to: { type: "string", description: "The folder to move them into: a path from the top, or a folder id; \"\" is the top." },
+    }, ["to"]),
+    async run(a, ctx) {
+      const s = sessionOf(ctx, a);
+      const ag = s.agent;
+      const inv = ag.inventory;
+      if (!inv?.root) fail("This account's inventory is not loaded.");
+      const itemRefs = Array.isArray(a.items) ? a.items : [];
+      const folderRefs = Array.isArray(a.folders) ? a.folders : [];
+      if (!itemRefs.length && !folderRefs.length) fail("Give `items` and/or `folders`: what to move.");
+      const to = await findFolder(inv, a.to);
+      checkTarget(inv, to, "move things within");
+      // everything is checked before anything moves
+      const items = [], folders = [], there = [];
+      for (const ref of itemRefs) {
+        const it = findItem(inv, ref);
+        if (inv.folders.get(it.parent)?.library || (it.owner && it.owner !== ag.agentId && it.type !== ASSET.LINK)) fail(`"${it.name}" is in the Library, not the account's inventory.`);
+        if (inv.cof && inv.isUnder(it.parent, inv.cof)) fail(`"${it.name}" is in Current Outfit, which holds what the avatar wears: it stays there.`);
+        if (it.parent === to) there.push(it.name);
+        else if (!items.includes(it)) items.push(it);
+      }
+      for (const ref of folderRefs) {
+        const id = await findFolder(inv, ref);
+        const f = inv.folders.get(id);
+        if (f.library || !inv.isUnder(id, inv.root)) fail(`"${f.name}" is in the Library, not the account's inventory.`);
+        if (id === inv.root || !plainFolder(f)) fail(`"${f.name}" is a system folder: it stays where it is.`);
+        if (inv.isUnder(to, id)) fail(`"${f.name}" can't be moved into itself or a folder inside it.`);
+        if (f.parent === to) there.push(f.name);
+        else if (!folders.includes(f)) folders.push(f);
+      }
+      for (const it of items) inv.moveItem(it.id, to);
+      for (const f of folders) inv.moveFolder(f.id, to);
+      const label = folderLabel(inv, to);
+      const n = items.length + folders.length;
+      if (n) note(s, `moved ${n === 1 ? `"${(items[0] || folders[0]).name}"` : `${n} inventory items and folders`} to "${label}"`);
+      return {
+        account: accountName(s), to: label, id: to,
+        items: items.map((it) => ({ id: it.id, name: it.name })),
+        folders: folders.map((f) => ({ id: f.id, name: f.name, path: folderPath(inv, f.id) })),
+        ...(there.length ? { note: `Already there: ${there.join(", ")}.` } : {}),
+      };
     },
   },
   {
